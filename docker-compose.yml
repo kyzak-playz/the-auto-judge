@@ -66,6 +66,7 @@ services:
       - ./apps/backend/alembic:/app/alembic
       - ./apps/backend/alembic.ini:/app/alembic.ini:ro
       - ./apps/backend/.env.local:/app/.env.local:ro
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       redis:
         condition: service_healthy

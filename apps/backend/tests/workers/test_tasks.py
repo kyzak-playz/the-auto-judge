@@ -1,24 +1,23 @@
-import importlib
-import json
-from pathlib import Path
-
 import pytest
 
-celery_module = importlib.import_module("app.workers.celery_app")
+from app.workers.celery_app import judge_submission
 
 
-def test_simulate_file_write_task_writes_json_file(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(celery_module, "TASK_RESULTS_DIR", tmp_path)
+def test_judge_submission_rejects_unsupported_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    statuses: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "app.workers.celery_app._set_status",
+        lambda submission_id, status: statuses.append((submission_id, status)),
+    )
 
-    result = celery_module.simulate_file_write_task.apply(kwargs={"message": "hello-from-test"}).get()
+    result = judge_submission.apply(
+        kwargs={
+            "submission_id": "submission-123",
+            "source_code": "print('hello')",
+            "language": "javascript",
+            "test_case": {"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
+        }
+    ).get()
 
-    result_file = Path(result["result_file"])
-    assert result_file.exists()
-
-    payload = json.loads(result_file.read_text(encoding="utf-8"))
-    assert payload["task_id"] == result["task_id"]
-    assert payload["message"] == "hello-from-test"
-    assert payload["processed_at"]
+    assert result["result"]["status"] == "runtime_error"
+    assert statuses[0][0] == "submission-123"

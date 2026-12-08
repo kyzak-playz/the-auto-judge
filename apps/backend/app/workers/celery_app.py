@@ -1,28 +1,20 @@
 import json
 import os
-import tempfile
-from datetime import UTC, datetime
-from pathlib import Path
-from uuid import uuid4
+import tarfile
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from io import BytesIO
 
+import docker
 from celery import Celery
+from docker.errors import DockerException
 
-
-def _redis_url() -> str:
-    return os.getenv("REDIS_URL", "redis://redis:6379/0")
-
+from app.core.redis import get_redis, redis_url
 
 celery_app = Celery(
     "the_auto_judge",
-    broker=_redis_url(),
-    backend=_redis_url(),
-)
-
-TASK_RESULTS_DIR = Path(
-    os.getenv(
-        "TASK_RESULTS_DIR",
-        str(Path(tempfile.gettempdir()) / "auto-judge-task-results"),
-    )
+    broker=redis_url(),
+    backend=redis_url(),
 )
 
 celery_app.conf.update(
@@ -35,22 +27,275 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
 )
 
+def _put_archive(container, files: dict[str, str]) -> None:
+    archive_buffer = BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w") as archive:
+        for name, content in files.items():
+            payload = content.encode("utf-8")
+            info = tarfile.TarInfo(name=name)
+            info.size = len(payload)
+            info.mode = 0o444
+            archive.addfile(info, BytesIO(payload))
+    container.put_archive("/tmp", archive_buffer.getvalue())
 
-@celery_app.task(name="app.workers.simulate_file_write_task", bind=True)
-def simulate_file_write_task(self, message: str = "ping") -> dict[str, str]:
-    task_id = self.request.id or str(uuid4())
-    TASK_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    payload = {
-        "task_id": task_id,
-        "message": message,
-        "processed_at": datetime.now(UTC).isoformat(),
-    }
+def _set_status(submission_id: str, status: dict) -> None:
+    get_redis().set(
+        f"submission:{submission_id}:status",
+        json.dumps(status),
+        ex=int(os.getenv("JUDGE_STATUS_TTL_SECONDS", "3600")),
+    )
 
-    result_file = TASK_RESULTS_DIR / f"{task_id}.json"
-    result_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
-    return {
-        "task_id": task_id,
-        "result_file": str(result_file),
-    }
+def _runner_source(test_case: dict) -> str:
+    return f"""
+import json
+import traceback
+from solution import *
+
+test_case = json.loads({json.dumps(json.dumps(test_case))})
+fn_name = test_case.get("fn_name")
+inputs = test_case.get("inputs", [])
+outputs = test_case.get("outputs", [])
+results = []
+
+for index, args in enumerate(inputs):
+    try:
+        actual = globals()[fn_name](*args)
+        expected = outputs[index] if index < len(outputs) else None
+        results.append({{
+            "index": index,
+            "passed": actual == expected,
+            "actual": actual,
+            "expected": expected,
+            "error": None,
+        }})
+    except Exception as exc:
+        results.append({{
+            "index": index,
+            "passed": False,
+            "actual": None,
+            "expected": outputs[index] if index < len(outputs) else None,
+            "error": f"{{type(exc).__name__}}: {{exc}}",
+        }})
+
+print("__AUTO_JUDGE_RESULT__=" + json.dumps(results, default=str))
+"""
+
+
+def _parse_runner_output(output: bytes) -> list[dict]:
+    text = output.decode("utf-8", errors="replace")
+    marker = "__AUTO_JUDGE_RESULT__="
+    for line in reversed(text.splitlines()):
+        if line.startswith(marker):
+            return json.loads(line[len(marker):])
+    raise RuntimeError("Judge runner did not return testcase results")
+
+
+@celery_app.task(name="app.workers.judge_submission", bind=True)
+def judge_submission(
+    self,
+    submission_id: str,
+    source_code: str,
+    language: str,
+    test_case: dict,
+) -> dict:
+    if language.lower() != "python":
+        status = {
+            "status": "completed",
+            "progress": 100,
+            "message": "Unsupported language.",
+            "result": {
+                "submission_id": submission_id,
+                "status": "runtime_error",
+                "passed_tests": 0,
+                "total_tests": len(test_case.get("inputs", [])),
+                "execution_time_ms": 0,
+                "tests": [],
+            },
+        }
+        _set_status(submission_id, status)
+        return status
+
+    _set_status(
+        submission_id,
+        {"status": "running", "progress": 5, "message": "Preparing isolated container."},
+    )
+
+    container = None
+    client = None
+    try:
+        client = docker.from_env()
+        image = os.getenv("JUDGE_IMAGE", "python:3.14-slim")
+        client.images.pull(image) if os.getenv("JUDGE_PULL_IMAGE", "true").lower() == "true" else client.images.get(image)
+
+        container = client.containers.run(
+            image,
+            command=["python", "-c", "import time; time.sleep(300)"],
+            detach=True,
+            network_disabled=True,
+            mem_limit=os.getenv("JUDGE_MEMORY_LIMIT", "128m"),
+            nano_cpus=int(os.getenv("JUDGE_NANO_CPUS", "1000000000")),
+            pids_limit=int(os.getenv("JUDGE_PIDS_LIMIT", "64")),
+            read_only=True,
+            tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
+            environment={
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONUNBUFFERED": "1",
+            },
+        )
+        _put_archive(
+            container,
+            {
+                "solution.py": source_code,
+                "runner.py": _runner_source(test_case),
+            },
+        )
+
+        _set_status(
+            submission_id,
+            {"status": "running", "progress": 15, "message": "Executing test cases."},
+        )
+        timeout_seconds = int(os.getenv("JUDGE_TIMEOUT_SECONDS", "10"))
+        started_at = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                container.exec_run,
+                ["python", "/tmp/runner.py"],
+                workdir="/tmp",
+                environment={"PYTHONPATH": "/tmp", "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            try:
+                exec_result = future.result(timeout=timeout_seconds)
+            except TimeoutError:
+                container.stop(timeout=1)
+                status = {
+                    "status": "completed",
+                    "progress": 100,
+                    "message": "Submission exceeded the time limit.",
+                    "result": {
+                        "submission_id": submission_id,
+                        "status": "time_limit_exceeded",
+                        "passed_tests": 0,
+                        "total_tests": len(test_case.get("inputs", [])),
+                        "execution_time_ms": timeout_seconds * 1000,
+                        "tests": [],
+                    },
+                }
+                _set_status(submission_id, status)
+                return status
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+
+        if exec_result.exit_code != 0:
+            status = {
+                "status": "completed",
+                "progress": 100,
+                "message": "The submitted code raised a runtime error.",
+                "result": {
+                    "submission_id": submission_id,
+                    "status": "runtime_error",
+                    "passed_tests": 0,
+                    "total_tests": len(test_case.get("inputs", [])),
+                    "execution_time_ms": round(elapsed_ms, 2),
+                    "tests": [],
+                },
+            }
+        else:
+            try:
+                # This is a workaround for the fact that exec_result.output can be either bytes or a list of bytes,
+                # depending on the Docker SDK version.
+                output = exec_result.output
+                if not isinstance(output, bytes):
+                    # If output is a list of bytes, join them into a single bytes object.
+                    output = b"".join(output)
+                results = _parse_runner_output(output)
+            except Exception as exc:
+                status = {
+                    "status": "completed",
+                    "progress": 100,
+                    "message": str(exc),
+                    "result": {
+                        "submission_id": submission_id,
+                        "status": "runtime_error",
+                        "passed_tests": 0,
+                        "total_tests": len(test_case.get("inputs", [])),
+                        "execution_time_ms": round(elapsed_ms, 2),
+                        "tests": [],
+                    },
+                }
+                _set_status(submission_id, status)
+                return status
+
+            total = len(test_case.get("inputs", []))
+            passed = sum(bool(test["passed"]) for test in results)
+            tests = []
+            for test in results:
+                index = test["index"]
+                tests.append(
+                    {
+                        "name": f"Test case {index + 1}",
+                        "input": json.dumps(test_case["inputs"][index], default=str),
+                        "expected": json.dumps(test["expected"], default=str),
+                        "actual": json.dumps(test["actual"], default=str),
+                        "passed": bool(test["passed"]),
+                        "time": f"{elapsed_ms / max(total, 1):.2f} ms",
+                    }
+                )
+
+            submission_status = "accepted" if passed == total and total > 0 else "wrong_answer"
+            status = {
+                "status": "completed",
+                "progress": 100,
+                "result": {
+                    "submission_id": submission_id,
+                    "status": submission_status,
+                    "passed_tests": passed,
+                    "total_tests": total,
+                    "execution_time_ms": round(elapsed_ms, 2),
+                    "tests": tests,
+                },
+                "message": "Test case evaluation completed.",
+            }
+
+        _set_status(submission_id, status)
+        return status
+    except DockerException as exc:
+        status = {
+            "status": "completed",
+            "progress": 100,
+            "message": f"Docker execution failed: {exc}",
+            "result": {
+                "submission_id": submission_id,
+                "status": "runtime_error",
+                "passed_tests": 0,
+                "total_tests": len(test_case.get("inputs", [])),
+                "execution_time_ms": 0,
+                "tests": [],
+            },
+        }
+        _set_status(submission_id, status)
+        return status
+    except Exception as exc:
+        status = {
+            "status": "completed",
+            "progress": 100,
+            "message": f"Judge execution failed: {exc}",
+            "result": {
+                "submission_id": submission_id,
+                "status": "runtime_error",
+                "passed_tests": 0,
+                "total_tests": len(test_case.get("inputs", [])),
+                "execution_time_ms": 0,
+                "tests": [],
+            },
+        }
+        _set_status(submission_id, status)
+        return status
+    finally:
+        if container is not None:
+            try:
+                container.remove(force=True)
+            except DockerException:
+                pass
+        if client is not None:
+            client.close()

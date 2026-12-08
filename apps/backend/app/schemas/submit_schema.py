@@ -14,6 +14,7 @@ class SubmitSchema(BaseModel):
 class SubmissionStartSchema(BaseModel):
     submission_id: str
     status: str = "queued"
+    socket_token: str | None = None
 
 
 class SubmissionListItemSchema(BaseModel):

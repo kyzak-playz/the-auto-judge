@@ -4,19 +4,17 @@ from uuid import uuid4
 
 import pytest
 
+from app.models.enums import UserRole
+from app.schemas.auth_schema import AuthenticatedUser
 from app.schemas.submit_schema import SubmitSchema
 from app.services import submission_service as service_module
 
 
 def test_submit_rejects_unknown_problem(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service_module, "judge_submission", SimpleNamespace(apply_async=MagicMock()))
-    problem_repository = SimpleNamespace(get_by_id=lambda _: None)
-    monkeypatch.setattr(
-        service_module,
-        "SubmissionService",
-        service_module.SubmissionService,
-    )
-    user = SimpleNamespace(id=uuid4(), role="student")
+    problem_repository = MagicMock(spec=service_module.ProblemRepository)
+    problem_repository.get_by_id.return_value = None
+    user = AuthenticatedUser(id=uuid4(), role=UserRole.STUDENT, username="testuser", email="testuser@example.com")
     service = service_module.SubmissionService(user, MagicMock())
     service.problem_repository = problem_repository
 
@@ -36,13 +34,14 @@ def test_submit_enqueues_task_with_submission_id(monkeypatch: pytest.MonkeyPatch
         id=problem_id,
         test_case={"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
     )
-    user = SimpleNamespace(id=uuid4(), role="student")
+    user = AuthenticatedUser(id=uuid4(), role=UserRole.STUDENT, username="testuser", email="testuser@example.com")
     session = MagicMock()
     submission_repository = MagicMock()
     submission_repository.create.side_effect = lambda submission: submission
 
     service = service_module.SubmissionService(user, session)
-    service.problem_repository = SimpleNamespace(get_by_id=lambda _: problem)
+    service.problem_repository = MagicMock(spec=service_module.ProblemRepository)
+    service.problem_repository.get_by_id.return_value = problem
     service.repository = submission_repository
 
     response = service.submit(

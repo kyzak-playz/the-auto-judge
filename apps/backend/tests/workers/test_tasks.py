@@ -1,16 +1,15 @@
+from importlib import import_module
+
 import pytest
 
-from app.workers.celery_app import judge_submission
+worker_module = import_module("app.workers.celery_app")
 
 
 def test_judge_submission_rejects_unsupported_language(monkeypatch: pytest.MonkeyPatch) -> None:
     statuses: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        "app.workers.celery_app._set_status",
-        lambda submission_id, status: statuses.append((submission_id, status)),
-    )
+    monkeypatch.setattr(worker_module, "_set_status", lambda submission_id, status: statuses.append((submission_id, status)))
 
-    result = judge_submission.apply(
+    result = worker_module.judge_submission.apply(
         kwargs={
             "submission_id": "submission-123",
             "source_code": "print('hello')",
@@ -20,4 +19,6 @@ def test_judge_submission_rejects_unsupported_language(monkeypatch: pytest.Monke
     ).get()
 
     assert result["result"]["status"] == "runtime_error"
+    assert len(statuses) == 1
     assert statuses[0][0] == "submission-123"
+    assert statuses[0][1]["status"] == "completed"

@@ -30,6 +30,7 @@ export type ProblemCreateRequest = {
   description: string;
   difficulty: ProblemDifficulty;
   test_case: ProblemTestCases;
+  start_code: string;
 };
 
 export type ProblemUpdateRequest = Partial<ProblemCreateRequest>;
@@ -40,6 +41,7 @@ export type ProblemDetail = {
   description: string;
   difficulty: ProblemDifficulty;
   test_case: ProblemTestCases;
+  start_code: string;
   created_at: string;
   updated_at: string;
 };

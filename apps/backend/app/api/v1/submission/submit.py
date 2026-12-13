@@ -8,6 +8,8 @@ from sqlmodel import Session
 from app.core.database import get_session
 from app.core.deps import get_current_user
 from app.exceptions import HTTPException
+from app.models.submission import Submission
+from app.models.user import User
 from app.schemas.auth_schema import AuthenticatedUser
 from app.schemas.submit_schema import (
     SubmissionStartSchema,
@@ -37,7 +39,6 @@ async def submit(
 async def submission_updates(
     websocket: WebSocket,
     submission_id: str,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     token: str | None = Query(default=None),
 ) -> None:
     await websocket.accept()
@@ -47,10 +48,17 @@ async def submission_updates(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    if token:
-        if not SubmissionService.verify_socket_token_for_submission(submission_uuid, token):
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    token_payload = SubmissionService.decode_socket_token_for_submission(
+        submission_uuid,
+        token,
+    )
+    if token_payload is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
 
     try:
         # Use a separate session for the WebSocket connection to avoid conflicts with the main session.
@@ -60,6 +68,20 @@ async def submission_updates(
         # It might be due to the fact that the main session is used in the HTTP request context,
         # and using it in the WebSocket context could lead to issues with session management or transaction handling.
         with Session(engine) as websocket_session:
+            submission = websocket_session.get(Submission, submission_uuid)
+            if (
+                submission is None
+                or str(submission.user_id) != str(token_payload["user_id"])
+            ):
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+
+            user_record = websocket_session.get(User, submission.user_id)
+            if user_record is None:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+
+            user = AuthenticatedUser.model_validate(user_record)
             service = SubmissionService(user, session=websocket_session)
 
             while True:

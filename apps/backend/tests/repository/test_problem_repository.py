@@ -111,6 +111,17 @@ def test_update_applies_partial_changes() -> None:
     session.refresh.assert_called_once_with(existing)
 
 
+def test_update_applies_starter_code() -> None:
+    session = MagicMock(spec=Session)
+    existing = _make_problem(start_code="old starter")
+    repository = _make_repository(session)
+    repository.get_by_id = MagicMock(return_value=existing)
+    update_data = ProblemUpdateSchema(start_code="new starter")
+
+    assert repository.update(uuid4(), update_data) is existing
+    assert existing.start_code == "new starter"
+
+
 def test_update_returns_none_when_problem_missing() -> None:
     repository = _make_repository()
     repository.get_by_id = MagicMock(return_value=None)

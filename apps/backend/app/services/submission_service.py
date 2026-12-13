@@ -116,7 +116,10 @@ class SubmissionService:
             return False
 
     @staticmethod
-    def verify_socket_token_for_submission(submission_id: UUID, token: str) -> bool:
+    def decode_socket_token_for_submission(
+        submission_id: UUID,
+        token: str,
+    ) -> dict | None:
         try:
             payload_segment, signature_segment = token.split(".", 1)
             expected = hmac.new(
@@ -126,13 +129,27 @@ class SubmissionService:
             ).digest()
             signature = base64.urlsafe_b64decode(signature_segment + "=" * (-len(signature_segment) % 4))
             if not hmac.compare_digest(signature, expected):
-                return False
+                return None
             payload = json.loads(
                 base64.urlsafe_b64decode(payload_segment + "=" * (-len(payload_segment) % 4)).decode()
             )
-            return payload["submission_id"] == str(submission_id) and payload["exp"] >= int(time.time())
+            if (
+                payload["submission_id"] != str(submission_id)
+                or not isinstance(payload["user_id"], str)
+                or not isinstance(payload["exp"], int)
+                or payload["exp"] < int(time.time())
+            ):
+                return None
+            return payload
         except (ValueError, KeyError, json.JSONDecodeError, binascii.Error):
-            return False
+            return None
+
+    @staticmethod
+    def verify_socket_token_for_submission(submission_id: UUID, token: str) -> bool:
+        return SubmissionService.decode_socket_token_for_submission(
+            submission_id,
+            token,
+        ) is not None
 
     def get_status(self, submission_id: UUID) -> dict | None:
         value = get_redis().get(f"submission:{submission_id}:status")

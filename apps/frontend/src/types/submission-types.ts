@@ -1,6 +1,7 @@
 export type SubmissionStartResponse = {
   submission_id: string;
   status: "queued";
+  socket_token?: string | null;
 };
 
 export type SubmissionTestResult = {
@@ -14,7 +15,11 @@ export type SubmissionTestResult = {
 
 export type SubmissionResult = {
   submission_id: string;
-  status: string;
+  status:
+    | "accepted"
+    | "wrong_answer"
+    | "runtime_error"
+    | "time_limit_exceeded";
   passed_tests: number;
   total_tests: number;
   execution_time_ms: number;
@@ -43,6 +48,11 @@ export type SubmissionListItem = {
 export type SubmissionSocketUpdate =
   | {
       status: "running";
+      progress: number;
+      message: string;
+    }
+  | {
+      status: "failed";
       progress: number;
       message: string;
     }

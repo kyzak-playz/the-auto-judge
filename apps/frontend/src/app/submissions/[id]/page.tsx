@@ -135,9 +135,7 @@ export default function SubmissionResultPage({ params }: PageProps) {
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
               <div>
                 <h2 className="font-semibold text-white">Submitted code</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Mock submission details returned by the backend
-                </p>
+                <p className="mt-1 text-xs text-slate-500">Source submitted to the judge</p>
               </div>
               <span className="rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-400">
                 {result.language}
@@ -152,16 +150,20 @@ export default function SubmissionResultPage({ params }: PageProps) {
             <div className="mb-5 flex items-center gap-3">
               <Info className="size-5 text-amber-400" />
               <div>
-                <h2 className="font-semibold text-white">Mock evaluation</h2>
+                <h2 className="font-semibold text-white">Evaluation summary</h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  Placeholder feedback for this submission
+                  Live judge result
                 </p>
               </div>
             </div>
             <p className="leading-7 text-slate-300">
-              This result is served from predefined backend mock data. The real
-              judge can replace this response when submission persistence and
-              execution are connected.
+              {result.status === "accepted"
+                ? "All test cases passed."
+                : result.status === "wrong_answer"
+                  ? "The submitted output did not match one or more expected results."
+                  : result.status === "runtime_error"
+                    ? "The submitted code raised an error or could not be executed."
+                    : "The submission exceeded the configured execution time limit."}
             </p>
           </section>
         </div>
@@ -170,7 +172,7 @@ export default function SubmissionResultPage({ params }: PageProps) {
           <div className="border-b border-slate-800 px-5 py-4">
             <h2 className="font-semibold text-white">Test results</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Mock results fetched from the submission detail endpoint
+              Results returned by the submission detail endpoint
             </p>
           </div>
           <div className="divide-y divide-slate-800">

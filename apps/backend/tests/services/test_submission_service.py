@@ -51,3 +51,29 @@ def test_submit_enqueues_task_with_submission_id(monkeypatch: pytest.MonkeyPatch
     apply_async.assert_called_once()
     assert apply_async.call_args.kwargs["task_id"] == response.submission_id
     assert apply_async.call_args.kwargs["kwargs"]["submission_id"] == response.submission_id
+
+
+def test_submission_socket_token_round_trip() -> None:
+    user = AuthenticatedUser(
+        id=uuid4(),
+        role=UserRole.STUDENT,
+        username="testuser",
+        email="testuser@example.com",
+    )
+    submission_id = uuid4()
+    service = service_module.SubmissionService(user, MagicMock())
+
+    token = service.create_socket_token(submission_id)
+
+    assert service_module.SubmissionService.decode_socket_token_for_submission(
+        submission_id,
+        token,
+    ) is not None
+    assert not service_module.SubmissionService.verify_socket_token_for_submission(
+        uuid4(),
+        token,
+    )
+    assert service_module.SubmissionService.decode_socket_token_for_submission(
+        submission_id,
+        f"{token}tampered",
+    ) is None

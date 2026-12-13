@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -7,7 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.exceptions import HTTPException
 from app.models.enums import ProblemDifficulty, UserRole
-from app.schemas.problem_service_schemas import ProblemCreateSchema, ProblemListSchema
+from app.schemas.problem_service_schemas import (
+    ProblemCreateSchema,
+    ProblemListSchema,
+    ProblemUpdateSchema,
+)
 from app.services import problem_service as service_module
 
 
@@ -16,6 +21,7 @@ class FakeRepo:
         self.user = user
         self.session = session
         self.get_by_id_result = None
+        self.created_problem = None
 
     def get_all(self, filters):
         return [
@@ -32,6 +38,7 @@ class FakeRepo:
         return self.get_by_id_result
 
     def create(self, problem_data):
+        self.created_problem = problem_data
         return ProblemListSchema(
             id=uuid4(),
             title=problem_data.title,
@@ -89,10 +96,42 @@ def test_create_problem_allowed_for_admin(monkeypatch: pytest.MonkeyPatch) -> No
             description="A problem",
             difficulty=ProblemDifficulty.EASY,
             test_case={"inputs": [], "fn_name": "solve", "outputs": []},
+            start_code="def solve():\n    pass",
         )
     )
 
     assert result.title == "New Problem"
+    assert service.problem_repository.created_problem.start_code == "def solve():\n    pass"
+
+
+def test_problem_detail_includes_starter_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service_module, "problem_repository", FakeRepo)
+    user = MagicMock(spec=UserRole)
+    user.role = UserRole.ADMIN
+    service = service_module.ProblemsService(user, MagicMock(spec=Session))
+    starter_code = "def solve():\n    return None"
+    service.problem_repository.get_by_id_result = SimpleNamespace(
+        id=uuid4(),
+        title="Problem",
+        description="Description",
+        difficulty=ProblemDifficulty.EASY,
+        test_case={"inputs": [], "fn_name": "solve", "outputs": []},
+        start_code=starter_code,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    result = service.get_one_problem(service.problem_repository.get_by_id_result.id)
+
+    assert result.start_code == starter_code
+
+
+def test_problem_update_schema_accepts_starter_code() -> None:
+    update = ProblemUpdateSchema(start_code="def solve():\n    return 42")
+
+    assert update.model_dump(exclude_unset=True) == {
+        "start_code": "def solve():\n    return 42"
+    }
 
 
 def test_get_one_problem_raises_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:

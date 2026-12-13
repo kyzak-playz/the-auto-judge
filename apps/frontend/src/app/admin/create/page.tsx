@@ -7,6 +7,7 @@ import { ArrowLeft, Check, Eye, Plus, Send, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ProblemDifficulty } from "@/types/problem-types";
+import clientFetch from "@/lib/client-fetch";
 
 type TestCase = {
   id: number;
@@ -18,6 +19,7 @@ type TestCase = {
 type NewProblem = {
   title: string;
   description: string;
+  startCode: string;
   difficulty: ProblemDifficulty;
   timeLimit: number;
   memoryLimit: number;
@@ -27,8 +29,8 @@ type NewProblem = {
 
 const initialProblem: NewProblem = {
   title: "",
-  description:
-    "## Problem statement\n\nDescribe the problem here.\n\n## Example\n\n```text\nInput:\nOutput:\n```\n\n## Constraints\n\n- Add constraints here",
+  description: "",
+  startCode: "",
   difficulty: ProblemDifficulty.EASY,
   timeLimit: 2,
   memoryLimit: 256,
@@ -107,10 +109,42 @@ export default function CreateProblemPage() {
     }));
   };
 
-  const submitProblem = (event: FormEvent<HTMLFormElement>) => {
+  const submitProblem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    console.log("New problem submitted:", problem);
-    setSubmitted(true);
+    const response = await clientFetch(
+      "/api/v1/problems/",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: problem.title,
+          description: problem.description,
+          start_code: problem.startCode,
+          difficulty: problem.difficulty,
+          test_case: {
+            fn_name: "solution",
+            inputs: problem.testCases.map((testCase) => {
+              try {
+                const parsed = JSON.parse(testCase.input);
+                return Array.isArray(parsed) ? parsed : [parsed];
+              } catch {
+                return [testCase.input];
+              }
+            }),
+            outputs: problem.testCases.map((testCase) => {
+              try {
+                return JSON.parse(testCase.output);
+              } catch {
+                return testCase.output;
+              }
+            }),
+          },
+        }),
+      }
+    );
+    if (response.success) {
+      setSubmitted(true);
+    }
   };
 
   return (
@@ -203,6 +237,18 @@ export default function CreateProblemPage() {
                     />
                   )}
                 </div>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-300">
+                    Starter code
+                  </span>
+                  <textarea
+                    value={problem.startCode}
+                    onChange={(event) =>
+                      updateProblem("startCode", event.target.value)
+                    }
+                    className="min-h-40 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 p-4 font-mono text-sm leading-6 text-slate-200 outline-none transition focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15"
+                  />
+                </label>
               </div>
             </section>
 

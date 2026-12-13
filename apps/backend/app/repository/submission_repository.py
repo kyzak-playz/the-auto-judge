@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlmodel import Session, desc, select
+from sqlmodel import Session, col, desc, select
 
 from app.models.enums import SubmissionStatus
 from app.models.problem import Problem
@@ -88,25 +88,23 @@ class SubmissionRepository:
     def list_for_user(self) -> list[tuple]:
         query = (
             select(Submission, Problem, Result)
-            .join(Problem, Problem.id == Submission.problem_id)
-            .join(Result, Result.submission_id == Submission.id, isouter=True)
+            .join(Problem, col(Problem.id) == col(Submission.problem_id))
+            .join(Result, col(Result.submission_id) == col(Submission.id), isouter=True)
             .order_by(desc(Submission.created_at))
         )
         if self.user is not None and self.user.role != "admin":
-            query = query.where(Submission.user_id == self.user.id)
+            query = query.where(col(Submission.user_id) == self.user.id)
         return list(self.session.exec(query).all())
 
     def get_detail(self, submission_id: UUID) -> tuple[Submission, Problem, Result] | None:
         query = (
             select(Submission, Problem, Result)
-             #Later upgrade models to sqlmodel 2.0 and use selectinload for better performance
-             # for now, leave it as is and ignore the performance issue since we don't have many submissions as well as pylance errors with selectinload
-            .join(Problem, Problem.id == Submission.problem_id)
-            .join(Result, Result.submission_id == Submission.id)
-            .where(Submission.id == submission_id)
+            .join(Problem, col(Problem.id) == col(Submission.problem_id))
+            .join(Result, col(Result.submission_id) == col(Submission.id))
+            .where(col(Submission.id) == submission_id)
         )
         if self.user is not None and self.user.role != "admin":
-            query = query.where(Submission.user_id == self.user.id)
+            query = query.where(col(Submission.user_id) == col(self.user.id))
         row = self.session.exec(query).first()
         if row is None:
             return None

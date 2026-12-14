@@ -46,3 +46,8 @@ EXPOSE 8000
 # Consider dropping `uv run` and `--reload` in production for performance and security reasons.
 # Use `uv run` with `--reload` only in development environments.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM runtime AS worker
+USER root
+
+FROM runtime AS default

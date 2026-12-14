@@ -46,6 +46,7 @@ services:
     build:
       context: ./apps/backend
       dockerfile: Dockerfile
+      target: worker
     working_dir: /app
     command:
       [
@@ -61,6 +62,7 @@ services:
       - ./apps/backend/.env.local
     environment:
       REDIS_URL: redis://redis:6379/0
+      C_FORCE_ROOT: "true"
     volumes:
       - ./apps/backend/app:/app/app
       - ./apps/backend/alembic:/app/alembic
@@ -85,6 +87,8 @@ services:
         "app.workers.celery_app:celery_app",
         "beat",
         "--loglevel=info",
+        "--schedule",
+        "/tmp/celerybeat-schedule",
       ]
     env_file:
       - ./apps/backend/.env.local

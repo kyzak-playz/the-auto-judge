@@ -54,7 +54,7 @@ From the repository root:
 docker compose up --build
 ```
 
-The backend, worker, and Celery beat services read `apps/backend/.env.local` through Compose and mount backend source for live reload. Redis is available as `redis://redis:6379/0` inside the Compose network. Celery beat periodically dispatches durable submission outbox records and recovers stale judge tasks.
+The backend, worker, and Celery beat services read `apps/backend/.env.local` through Compose and mount backend source for live reload. Redis is available as `redis://redis:6379/0` inside the Compose network. Celery beat periodically dispatches durable submission outbox records and recovers stale judge tasks. The worker runs as root inside its container to access the mounted Docker socket; the API and beat retain the non-root runtime user. Access to a rootful Docker socket grants host-root-equivalent control, so keep the worker isolated and trusted.
 
 ## Environment Variables
 

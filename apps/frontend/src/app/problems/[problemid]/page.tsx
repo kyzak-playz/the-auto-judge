@@ -32,7 +32,11 @@ function isSubmissionResult(value: unknown): value is SubmissionResult {
     (result.status === "accepted" ||
       result.status === "wrong_answer" ||
       result.status === "runtime_error" ||
-      result.status === "time_limit_exceeded") &&
+      result.status === "time_limit_exceeded" ||
+      result.status === "system_error") &&
+    (result.message === undefined ||
+      result.message === null ||
+      typeof result.message === "string") &&
     typeof result.passed_tests === "number" &&
     typeof result.total_tests === "number" &&
     typeof result.execution_time_ms === "number" &&

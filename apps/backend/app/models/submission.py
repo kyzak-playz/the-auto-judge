@@ -23,7 +23,12 @@ class Submission(SQLModel, table=True):
     status: SubmissionStatus = Field(
         default=SubmissionStatus.PENDING,
         sa_column=Column(
-            SQLEnum(SubmissionStatus, name="submission_status_enum", native_enum=True),
+            SQLEnum(
+                SubmissionStatus,
+                name="submission_status_enum",
+                native_enum=True,
+                values_callable=lambda enum: [status.value for status in enum],
+            ),
             nullable=False,
             default=SubmissionStatus.PENDING,
             index=True,

@@ -6,8 +6,11 @@ import json
 import time
 from uuid import UUID, uuid4
 
+from sqlmodel import Session
+
 from app.core.config import settings
-from app.core.redis import get_async_redis, get_redis
+from app.core.database import engine
+from app.core.redis import get_redis
 from app.exceptions import HTTPException
 from app.models.enums import SubmissionStatus
 from app.models.submission import Submission
@@ -21,7 +24,6 @@ from app.schemas.submit_schema import (
     SubmissionTestResultSchema,
     SubmitSchema,
 )
-from app.workers.celery_app import judge_submission
 
 
 class SubmissionService:
@@ -53,31 +55,12 @@ class SubmissionService:
             language="python",
             status=SubmissionStatus.PENDING,
         )
-        submission = self.repository.create(submission)
-
-        try:
-            judge_submission.apply_async(
-                task_id=str(submission.id),
-                kwargs={
-                    "submission_id": str(submission.id),
-                    "source_code": submission.source_code,
-                    "language": submission.language,
-                    "test_case": problem.test_case,
-                },
-            )
-            get_redis().set(
-                f"submission:{submission.id}:status",
-                json.dumps({"status": "running", "progress": 0, "message": "Submission queued."}),
-                ex=3600,
-            )
-        except Exception as exc:
-            self.repository.update_status(submission.id, SubmissionStatus.RUNTIME_ERROR)
-            get_redis().set(
-                f"submission:{submission.id}:status",
-                json.dumps({"status": "failed", "progress": 100, "message": "Judge worker could not start."}),
-                ex=3600,
-            )
-            raise HTTPException(status=503, message="Judge worker could not be reached.", code="JUDGE_UNAVAILABLE") from exc
+        submission = self.repository.create_with_outbox(
+            submission,
+            {
+                "test_case": problem.test_case,
+            },
+        )
 
         return SubmissionStartSchema(
             submission_id=str(submission.id),
@@ -153,36 +136,40 @@ class SubmissionService:
 
     def get_status(self, submission_id: UUID) -> dict | None:
         value = get_redis().get(f"submission:{submission_id}:status")
-        return json.loads(value) if value else None
+        cached_status = json.loads(value) if value else None
+        if cached_status and cached_status.get("status") != "running":
+            return cached_status
 
-    async def persist_final_result(self, submission_id: UUID) -> dict | None:
-        redis = get_async_redis()
-        try:
-            value = await redis.get(f"submission:{submission_id}:status")
-            if not value:
+        with Session(engine) as session:
+            repository = SubmissionRepository(self.user, session)
+            submission = repository.get_by_id_for_user(submission_id)
+            if submission is None:
                 return None
-            status = json.loads(value)
-            result = status.get("result")
-            if not result:
-                return None
+            if submission.status in {SubmissionStatus.PENDING, SubmissionStatus.RUNNING}:
+                return cached_status or {
+                    "status": "running",
+                    "progress": 0,
+                    "message": submission.status.value.title(),
+                }
 
-            submission_status = SubmissionStatus(result["status"])
-            ai_feedback = {
-                "passed_tests": result["passed_tests"],
-                "total_tests": result["total_tests"],
-                "tests": result["tests"],
+            result = repository.get_result(submission_id)
+            if result is None:
+                return None
+            feedback = result.ai_feedback or {}
+            return {
+                "status": "completed",
+                "progress": 100,
+                "message": feedback.get("message", "Submission completed."),
+                "result": {
+                    "submission_id": str(submission.id),
+                    "status": submission.status.value,
+                    "passed_tests": int(feedback.get("passed_tests", 0)),
+                    "total_tests": int(feedback.get("total_tests", 0)),
+                    "execution_time_ms": float(result.exec_time or 0),
+                    "tests": feedback.get("tests", []),
+                    "message": feedback.get("message"),
+                },
             }
-            score = round(result["passed_tests"] * 100 / result["total_tests"]) if result["total_tests"] else 0
-            self.repository.update_status(submission_id, submission_status)
-            self.repository.upsert_result(
-                submission_id=submission_id,
-                score=score,
-                ai_feedback=ai_feedback,
-                exec_time=result["execution_time_ms"],
-            )
-            return status
-        finally:
-            await redis.aclose()
 
     def list_submissions(self) -> list[SubmissionListItemSchema]:
         rows = self.repository.list_for_user()
@@ -208,9 +195,9 @@ class SubmissionService:
     def get_submission(self, submission_id: UUID) -> SubmissionDetailSchema:
         detail = self.repository.get_detail(submission_id)
         if detail is None:
-            raise HTTPException(status=404, message="Submission result not found.", code="SUBMISSION_NOT_FOUND")
+            raise HTTPException(status=404, message="Submission not found.", code="SUBMISSION_NOT_FOUND")
         submission, problem, result = detail
-        feedback = result.ai_feedback or {}
+        feedback = (result.ai_feedback or {}) if result is not None else {}
         test_values = feedback.get("tests", [])
         tests = [
             SubmissionTestResultSchema.model_validate(test)
@@ -221,8 +208,9 @@ class SubmissionService:
             status=submission.status.value,
             passed_tests=int(feedback.get("passed_tests", 0)),
             total_tests=int(feedback.get("total_tests", len(tests))),
-            execution_time_ms=float(result.exec_time or 0),
+            execution_time_ms=float(result.exec_time or 0) if result else 0,
             tests=tests,
+            message=feedback.get("message"),
             problem_id=str(submission.problem_id),
             problem_title=problem.title,
             code=submission.source_code,

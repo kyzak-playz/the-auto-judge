@@ -18,7 +18,7 @@ from app.schemas.submit_schema import (
 from app.services.submission_service import SubmissionService
 
 router = APIRouter()
-_PROGRESS_POLL_INTERVAL_SECONDS = 0.25
+_PROGRESS_POLL_INTERVAL_SECONDS = 1
 
 
 @router.post("/", tags=["Submissions"], status_code=status.HTTP_202_ACCEPTED, response_model=SubmissionStartSchema)
@@ -89,7 +89,6 @@ async def submission_updates(
                 if status_payload:
                     await websocket.send_json(status_payload)
                     if status_payload["status"] == "completed":
-                        await service.persist_final_result(submission_uuid)
                         await websocket.close()
                         return
                 await asyncio.sleep(_PROGRESS_POLL_INTERVAL_SECONDS)

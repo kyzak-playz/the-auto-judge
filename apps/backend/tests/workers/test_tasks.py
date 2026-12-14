@@ -8,23 +8,19 @@ import pytest
 worker_module = import_module("app.workers.celery_app")
 
 
-def test_judge_submission_rejects_unsupported_language(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_judge_execution_rejects_unsupported_language(monkeypatch: pytest.MonkeyPatch) -> None:
     statuses: list[tuple[str, dict]] = []
     monkeypatch.setattr(worker_module, "_set_status", lambda submission_id, status: statuses.append((submission_id, status)))
 
-    result = worker_module.judge_submission.apply(
-        kwargs={
-            "submission_id": "submission-123",
-            "source_code": "print('hello')",
-            "language": "javascript",
-            "test_case": {"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
-        }
-    ).get()
+    result = worker_module._execute_submission(
+        "submission-123",
+        "print('hello')",
+        "javascript",
+        {"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
+    )
 
-    assert result["result"]["status"] == "runtime_error"
-    assert len(statuses) == 1
-    assert statuses[0][0] == "submission-123"
-    assert statuses[0][1]["status"] == "completed"
+    assert result["result"]["status"] == "system_error"
+    assert statuses == []
 
 
 def test_judge_submission_formats_test_results_and_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -45,14 +41,12 @@ def test_judge_submission_formats_test_results_and_cleans_up(monkeypatch: pytest
     statuses: list[tuple[str, dict]] = []
     monkeypatch.setattr(worker_module, "_set_status", lambda submission_id, status: statuses.append((submission_id, status)))
 
-    result = worker_module.judge_submission.apply(
-        kwargs={
-            "submission_id": "submission-123",
-            "source_code": "def double(value): return value * 2",
-            "language": "python",
-            "test_case": {"inputs": [[1], [2]], "fn_name": "double", "outputs": [2, 5]},
-        }
-    ).get()
+    result = worker_module._execute_submission(
+        "submission-123",
+        "def double(value): return value * 2",
+        "python",
+        {"inputs": [[1], [2]], "fn_name": "double", "outputs": [2, 5]},
+    )
 
     assert result["status"] == "completed"
     assert result["result"]["status"] == "wrong_answer"
@@ -78,7 +72,7 @@ def test_judge_submission_formats_test_results_and_cleans_up(monkeypatch: pytest
         },
     ]
     assert all(test["time"].endswith(" ms") for test in result["result"]["tests"])
-    assert [status["progress"] for _, status in statuses] == [5, 15, 100]
+    assert [status["progress"] for _, status in statuses] == [5, 15]
     put_archive.assert_called_once()
     container.remove.assert_called_once_with(force=True)
     client.close.assert_called_once()
@@ -113,18 +107,16 @@ def test_judge_submission_handles_time_limit(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(worker_module, "ThreadPoolExecutor", TimedOutExecutor)
 
-    result = worker_module.judge_submission.apply(
-        kwargs={
-            "submission_id": "submission-timeout",
-            "source_code": "while True: pass",
-            "language": "python",
-            "test_case": {"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
-        }
-    ).get()
+    result = worker_module._execute_submission(
+        "submission-timeout",
+        "while True: pass",
+        "python",
+        {"inputs": [[1]], "fn_name": "solve", "outputs": [1]},
+    )
 
     assert result["result"]["status"] == "time_limit_exceeded"
     assert result["result"]["execution_time_ms"] == 3000
-    assert statuses[-1]["status"] == "completed"
+    assert statuses[-1]["status"] == "running"
     container.stop.assert_called_once_with(timeout=1)
     container.remove.assert_called_once_with(force=True)
     client.close.assert_called_once()
@@ -137,17 +129,13 @@ def test_judge_submission_reports_docker_failure(monkeypatch: pytest.MonkeyPatch
     statuses: list[dict] = []
     monkeypatch.setattr(worker_module, "_set_status", lambda _, status: statuses.append(status))
 
-    result = worker_module.judge_submission.apply(
-        kwargs={
-            "submission_id": "submission-docker-error",
-            "source_code": "def solve(): return 1",
-            "language": "python",
-            "test_case": {"inputs": [[]], "fn_name": "solve", "outputs": [1]},
-        }
-    ).get()
+    with pytest.raises(worker_module.DockerException, match="daemon unavailable"):
+        worker_module._execute_submission(
+            "submission-docker-error",
+            "def solve(): return 1",
+            "python",
+            {"inputs": [[]], "fn_name": "solve", "outputs": [1]},
+        )
 
-    assert result["result"]["status"] == "runtime_error"
-    assert result["result"]["total_tests"] == 1
-    assert "Docker execution failed: daemon unavailable" == result["message"]
-    assert statuses[-1]["status"] == "completed"
+    assert statuses[-1]["status"] == "running"
     client.close.assert_called_once()

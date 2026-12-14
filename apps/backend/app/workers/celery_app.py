@@ -1,15 +1,25 @@
 import json
+import logging
 import os
 import tarfile
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from io import BytesIO
+from uuid import UUID
 
 import docker
 from celery import Celery
 from docker.errors import DockerException
+from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel import Session
 
+from app.core.database import engine
 from app.core.redis import get_redis, redis_url
+from app.models.enums import SubmissionStatus
+from app.repository.submission_repository import SubmissionRepository
+from app.services.submission_outbox_service import SubmissionOutboxService
+
+logger = logging.getLogger(__name__)
 
 celery_app = Celery(
     "the_auto_judge",
@@ -22,9 +32,21 @@ celery_app.conf.update(
     result_serializer="json",
     task_serializer="json",
     task_track_started=True,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
     timezone="UTC",
     enable_utc=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        "dispatch-submission-outbox": {
+            "task": "app.workers.dispatch_submission_outbox",
+            "schedule": 5.0,
+        },
+        "recover-stale-submissions": {
+            "task": "app.workers.recover_stale_submissions",
+            "schedule": 60.0,
+        },
+    },
 )
 
 def _put_archive(container, files: dict[str, str]) -> None:
@@ -40,11 +62,14 @@ def _put_archive(container, files: dict[str, str]) -> None:
 
 
 def _set_status(submission_id: str, status: dict) -> None:
-    get_redis().set(
-        f"submission:{submission_id}:status",
-        json.dumps(status),
-        ex=int(os.getenv("JUDGE_STATUS_TTL_SECONDS", "3600")),
-    )
+    try:
+        get_redis().set(
+            f"submission:{submission_id}:status",
+            json.dumps(status),
+            ex=int(os.getenv("JUDGE_STATUS_TTL_SECONDS", "3600")),
+        )
+    except Exception:
+        logger.exception("Could not publish transient status for submission %s", submission_id)
 
 
 def _runner_source(test_case: dict) -> str:
@@ -92,9 +117,30 @@ def _parse_runner_output(output: bytes) -> list[dict]:
     raise RuntimeError("Judge runner did not return testcase results")
 
 
-@celery_app.task(name="app.workers.judge_submission", bind=True)
-def judge_submission(
-    self,
+def _read_persisted_status(repository: SubmissionRepository, submission_id: UUID) -> dict | None:
+    submission = repository.get_by_id(submission_id)
+    result = repository.get_result(submission_id)
+    if submission is None or result is None:
+        return None
+
+    feedback = result.ai_feedback or {}
+    return {
+        "status": "completed",
+        "progress": 100,
+        "message": feedback.get("message", "Submission completed."),
+        "result": {
+            "submission_id": str(submission.id),
+            "status": submission.status.value,
+            "passed_tests": int(feedback.get("passed_tests", 0)),
+            "total_tests": int(feedback.get("total_tests", 0)),
+            "execution_time_ms": float(result.exec_time or 0),
+            "tests": feedback.get("tests", []),
+            "message": feedback.get("message"),
+        },
+    }
+
+
+def _execute_submission(
     submission_id: str,
     source_code: str,
     language: str,
@@ -107,14 +153,13 @@ def judge_submission(
             "message": "Unsupported language.",
             "result": {
                 "submission_id": submission_id,
-                "status": "runtime_error",
+                "status": "system_error",
                 "passed_tests": 0,
                 "total_tests": len(test_case.get("inputs", [])),
                 "execution_time_ms": 0,
                 "tests": [],
             },
         }
-        _set_status(submission_id, status)
         return status
 
     _set_status(
@@ -182,7 +227,6 @@ def judge_submission(
                         "tests": [],
                     },
                 }
-                _set_status(submission_id, status)
                 return status
         elapsed_ms = (time.perf_counter() - started_at) * 1000
 
@@ -216,14 +260,13 @@ def judge_submission(
                     "message": str(exc),
                     "result": {
                         "submission_id": submission_id,
-                        "status": "runtime_error",
+                        "status": "system_error",
                         "passed_tests": 0,
                         "total_tests": len(test_case.get("inputs", [])),
                         "execution_time_ms": round(elapsed_ms, 2),
                         "tests": [],
                     },
                 }
-                _set_status(submission_id, status)
                 return status
 
             total = len(test_case.get("inputs", []))
@@ -257,24 +300,10 @@ def judge_submission(
                 "message": "Test case evaluation completed.",
             }
 
-        _set_status(submission_id, status)
         return status
     except DockerException as exc:
-        status = {
-            "status": "completed",
-            "progress": 100,
-            "message": f"Docker execution failed: {exc}",
-            "result": {
-                "submission_id": submission_id,
-                "status": "runtime_error",
-                "passed_tests": 0,
-                "total_tests": len(test_case.get("inputs", [])),
-                "execution_time_ms": 0,
-                "tests": [],
-            },
-        }
-        _set_status(submission_id, status)
-        return status
+        logger.warning("Docker infrastructure failed for submission %s: %s", submission_id, exc)
+        raise
     except Exception as exc:
         status = {
             "status": "completed",
@@ -282,14 +311,13 @@ def judge_submission(
             "message": f"Judge execution failed: {exc}",
             "result": {
                 "submission_id": submission_id,
-                "status": "runtime_error",
+                "status": "system_error",
                 "passed_tests": 0,
                 "total_tests": len(test_case.get("inputs", [])),
                 "execution_time_ms": 0,
                 "tests": [],
             },
         }
-        _set_status(submission_id, status)
         return status
     finally:
         if container is not None:
@@ -299,3 +327,80 @@ def judge_submission(
                 pass
         if client is not None:
             client.close()
+
+
+@celery_app.task(
+    name="app.workers.judge_submission",
+    bind=True,
+    autoretry_for=(SQLAlchemyError, DockerException),
+    retry_backoff=True,
+    retry_kwargs={"max_retries": 3},
+)
+def judge_submission(
+    self,
+    submission_id: str,
+    source_code: str,
+    language: str,
+    test_case: dict,
+) -> dict:
+    submission_uuid = UUID(submission_id)
+    with Session(engine) as session:
+        repository = SubmissionRepository(None, session)
+        if not repository.claim_for_execution(submission_uuid):
+            return {"status": "duplicate", "submission_id": submission_id}
+
+    _set_status(
+        submission_id,
+        {"status": "running", "progress": 0, "message": "Submission is running."},
+    )
+    try:
+        status_payload = _execute_submission(
+            submission_id,
+            source_code,
+            language,
+            test_case,
+        )
+        result = status_payload["result"]
+        with Session(engine) as session:
+            repository = SubmissionRepository(None, session)
+            persisted = repository.persist_terminal_result(
+                submission_uuid,
+                SubmissionStatus(result["status"]),
+                passed_tests=result["passed_tests"],
+                total_tests=result["total_tests"],
+                tests=result["tests"],
+                execution_time_ms=result["execution_time_ms"],
+                message=status_payload.get("message"),
+            )
+            if not persisted:
+                status_payload = _read_persisted_status(repository, submission_uuid)
+                if status_payload is None:
+                    return {"status": "duplicate", "submission_id": submission_id}
+    except Exception:
+        with Session(engine) as session:
+            SubmissionRepository(None, session).reset_to_pending(submission_uuid)
+        raise
+
+    _set_status(submission_id, status_payload)
+    return status_payload
+
+
+@celery_app.task(name="app.workers.dispatch_submission_outbox")
+def dispatch_submission_outbox() -> int:
+    with Session(engine) as session:
+        return SubmissionOutboxService.dispatch_due(
+            session,
+            judge_submission.apply_async,
+        )
+
+
+@celery_app.task(name="app.workers.recover_stale_submissions")
+def recover_stale_submissions() -> int:
+    stale_after_seconds = int(os.getenv("SUBMISSION_STALE_AFTER_SECONDS", "900"))
+    max_recoveries = int(os.getenv("SUBMISSION_MAX_RECOVERIES", "3"))
+    with Session(engine) as session:
+        return SubmissionOutboxService.recover_stale(
+            session,
+            stale_after_seconds=stale_after_seconds,
+            max_recoveries=max_recoveries,
+        )

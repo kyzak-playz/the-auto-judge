@@ -1,7 +1,7 @@
-import asyncio
 import json
 import os
 import subprocess
+import sys
 import tarfile
 from importlib import import_module
 from io import BytesIO
@@ -51,7 +51,7 @@ class LocalContainer:
     def exec_run(self, command: list[str], *, workdir: str, environment: dict[str, str]) -> SimpleNamespace:
         env = os.environ | environment
         completed = subprocess.run(
-            [command[0], str(self.directory / Path(command[1]).name)],
+            [sys.executable, str(self.directory / Path(command[1]).name)],
             cwd=self.directory,
             env=env,
             capture_output=True,
@@ -71,10 +71,38 @@ class RecordingSubmissionRepository:
         self.submission: Submission | None = None
         self.final_status: SubmissionStatus | None = None
         self.persisted_result = None
+        self.outbox_payload = None
 
     def create(self, submission):
         self.submission = submission
         return submission
+
+    def create_with_outbox(self, submission, payload):
+        self.submission = submission
+        self.outbox_payload = payload
+        return submission
+
+    def claim_for_execution(self, submission_id):
+        if (
+            self.submission is None
+            or self.submission.id != submission_id
+            or self.submission.status != SubmissionStatus.PENDING
+        ):
+            return False
+        self.submission.status = SubmissionStatus.RUNNING
+        return True
+
+    def reset_to_pending(self, submission_id):
+        if self.submission is not None and self.submission.id == submission_id:
+            self.submission.status = SubmissionStatus.PENDING
+
+    def persist_terminal_result(self, submission_id, status, **result):
+        assert self.submission is not None
+        assert self.submission.id == submission_id
+        self.submission.status = status
+        self.final_status = status
+        self.persisted_result = result
+        return True
 
     def update_status(self, submission_id, status) -> None:
         assert self.submission is not None
@@ -91,8 +119,6 @@ def test_submission_runs_task_and_persists_final_result(monkeypatch, tmp_path: P
     problem_id = uuid4()
     test_case = {"inputs": [[2], [4]], "fn_name": "double", "outputs": [4, 8]}
     problem = SimpleNamespace(id=problem_id, test_case=test_case)
-    queued_task: dict[str, object] = {}
-
     class ProblemRepository:
         def __init__(self, *_: object) -> None:
             pass
@@ -104,19 +130,17 @@ def test_submission_runs_task_and_persists_final_result(monkeypatch, tmp_path: P
     monkeypatch.setattr(service_module, "ProblemRepository", ProblemRepository)
     monkeypatch.setattr(service_module, "SubmissionRepository", lambda *_: submission_repository)
     monkeypatch.setattr(service_module, "get_redis", lambda: redis)
-    monkeypatch.setattr(
-        service_module,
-        "get_async_redis",
-        lambda: SimpleNamespace(get=redis.async_get, aclose=redis.aclose),
-    )
     monkeypatch.setattr(worker_module, "get_redis", lambda: redis)
+    monkeypatch.setattr(worker_module, "SubmissionRepository", lambda *_: submission_repository)
 
-    def enqueue_task(*, task_id: str, kwargs: dict[str, object]) -> SimpleNamespace:
-        queued_task.update(kwargs)
-        assert task_id == kwargs["submission_id"]
-        return SimpleNamespace(id=task_id)
+    class FakeSession:
+        def __enter__(self):
+            return self
 
-    monkeypatch.setattr(service_module.judge_submission, "apply_async", enqueue_task)
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setattr(worker_module, "Session", lambda _: FakeSession())
 
     container = LocalContainer(tmp_path)
     docker_client = SimpleNamespace(
@@ -144,25 +168,23 @@ def test_submission_runs_task_and_persists_final_result(monkeypatch, tmp_path: P
 
     assert response.status == "queued"
     assert response.socket_token
-    queued_status_key = f"submission:{response.submission_id}:status"
-    assert json.loads(redis.values[queued_status_key])["message"] == "Submission queued."
-    assert queued_task["test_case"] == test_case
+    assert submission_repository.outbox_payload["test_case"] == test_case
 
+    queued_task = {
+        "submission_id": str(submission_repository.submission.id),
+        "source_code": submission_repository.submission.source_code,
+        "language": submission_repository.submission.language,
+        **submission_repository.outbox_payload,
+    }
     task_result = worker_module.judge_submission.apply(kwargs=queued_task).get()
-    assert task_result["result"]["status"] == "accepted"
+    assert task_result["result"]["status"] == "accepted", task_result
     assert task_result["result"]["passed_tests"] == 2
-    assert json.loads(redis.values[queued_status_key]) == task_result
+    assert json.loads(redis.values[f"submission:{response.submission_id}:status"]) == task_result
 
     assert submission_repository.submission is not None
-    persisted_status = asyncio.run(service.persist_final_result(submission_repository.submission.id))
-
-    assert persisted_status == task_result
     assert submission_repository.final_status == SubmissionStatus.ACCEPTED
     assert submission_repository.persisted_result is not None
-    assert submission_repository.persisted_result["score"] == 100
-    assert submission_repository.persisted_result["ai_feedback"] == {
-        "passed_tests": 2,
-        "total_tests": 2,
-        "tests": task_result["result"]["tests"],
-    }
-    assert submission_repository.persisted_result["exec_time"] == task_result["result"]["execution_time_ms"]
+    assert submission_repository.persisted_result["passed_tests"] == 2
+    assert submission_repository.persisted_result["total_tests"] == 2
+    assert submission_repository.persisted_result["tests"] == task_result["result"]["tests"]
+    assert submission_repository.persisted_result["execution_time_ms"] == task_result["result"]["execution_time_ms"]

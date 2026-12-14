@@ -60,6 +60,6 @@ class ProblemDetailSchema(BaseModel):
     description: str
     difficulty: ProblemDifficulty
     test_case: ProblemTestCases
-    start_code: str
+    start_code: str = ""
     created_at: datetime
     updated_at: datetime

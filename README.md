@@ -61,7 +61,7 @@ the-auto-judge/
 ├── apps/
 │   ├── frontend/       # Next.js UI — deployed via Vercel
 │   └── backend/        # FastAPI gateway & API endpoints — deployed via VPS
-├── docker-compose.yml  # Local backend stack: backend, Redis, worker
+├── docker-compose.yml  # Local backend stack: backend, Redis, worker, Celery beat
 ├── docker/             # Dockerfiles for isolated execution sandboxes
 ├── docs/               # Architecture docs, DFD & ERD diagrams
 │   ├── architecture.md
@@ -114,7 +114,7 @@ Use this order when running the system locally:
    ```
 2. Start the Next.js frontend locally
 
-The Compose stack starts Redis, the FastAPI backend, and the Celery worker. It keeps backend code mounted for live reload and reads backend configuration from `apps/backend/.env.local`.
+The Compose stack starts Redis, the FastAPI backend, the Celery worker, and Celery beat for outbox dispatch and stale-submission recovery. It keeps backend code mounted for live reload and reads backend configuration from `apps/backend/.env.local`.
 
 ---
 

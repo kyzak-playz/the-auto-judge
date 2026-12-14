@@ -22,6 +22,7 @@ class FakeRepo:
         self.session = session
         self.get_by_id_result = None
         self.created_problem = None
+        self.get_detail_result = None
 
     def get_all(self, filters):
         return [
@@ -45,6 +46,14 @@ class FakeRepo:
             difficulty=problem_data.difficulty,
             updated_at=datetime.now(UTC),
         )
+
+    def create_with_outbox(self, submission, payload):
+        self.created_problem = submission
+        self.outbox_payload = payload
+        return submission
+
+    def get_detail(self, submission_id):
+        return self.get_detail_result
 
 def test_get_all_problems_returns_repo_result(monkeypatch):
     monkeypatch.setattr(service_module, "problem_repository", FakeRepo)

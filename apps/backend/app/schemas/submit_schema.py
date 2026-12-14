@@ -40,10 +40,11 @@ class SubmissionTestResultSchema(BaseModel):
 class SubmissionResultSchema(BaseModel):
     submission_id: str
     status: str
-    passed_tests: int = Field(ge=0)
-    total_tests: int = Field(ge=0)
-    execution_time_ms: float = Field(ge=0)
-    tests: list[SubmissionTestResultSchema]
+    passed_tests: int = Field(default=0, ge=0)
+    total_tests: int = Field(default=0, ge=0)
+    execution_time_ms: float = Field(default=0, ge=0)
+    tests: list[SubmissionTestResultSchema] = Field(default_factory=list)
+    message: str | None = None
 
 
 class SubmissionDetailSchema(SubmissionResultSchema):

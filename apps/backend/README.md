@@ -1,92 +1,154 @@
 # Backend App
 
-This is the FastAPI backend for The Auto Judge.
+The backend is a FastAPI application with SQLModel models, Alembic migrations, Supabase Auth integration, Redis/Celery task processing, and Docker-based Python submission execution.
 
-## Backend Folder Layout
+## Requirements
 
-```text
-apps/backend/
-├── app/
-│   ├── api/
-│   │   └── v1/
-│   │       └── auth/
-│   │           ├── __init__.py
-│   │           ├── signup.py
-│   │           ├── login.py
-│   │           ├── refresh.py
-│   │           └── logout.py
-│   ├── core/
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   └── supabase_client.py
-│   ├── models/
-│   ├── schemas/
-│   │   └── auth_schema.py
-│   ├── services/
-│   ├── workers/
-│   └── main.py
-├── tests/
-├── Makefile
-├── pyproject.toml
-└── README.md
-```
+- Python 3.14
+- uv 0.13.6 or newer
+- PostgreSQL/Supabase
+- Redis
+- Docker
 
-## Local Run (Backend Only)
-
-From `apps/backend`:
+## Setup
 
 ```bash
+cd apps/backend
+cp .env.example .env.local
+uv sync --frozen
 make dev
 ```
 
-Equivalent command:
+The direct development command is equivalent to:
 
 ```bash
 uv run uvicorn app.main:app --reload
 ```
 
-## Local Run With Docker Compose
+The API opens on `http://127.0.0.1:8000` with interactive docs from FastAPI.
 
-From the repository root:
+## Environment
 
-```bash
-docker compose -f compose.development.yaml up --build
-```
-
-The backend, worker, and Celery beat services read `apps/backend/.env.local` through Compose and mount backend source for live reload. Redis is available as `redis://redis:6379/0` inside the Compose network. Celery beat periodically dispatches durable submission outbox records and recovers stale judge tasks. The worker runs as root inside its container to access the mounted Docker socket; the API and beat retain the non-root runtime user. Access to a rootful Docker socket grants host-root-equivalent control, so keep the worker isolated and trusted.
-
-## Environment Variables
-
-Required backend variables:
+Required:
 
 ```env
-DATABASE_URI=postgresql://user:password@host:5432/dbname
+APP_ENV=development
+DATABASE_URI=postgresql://...
 SUPABASE_URL=https://<project-ref>.supabase.co
-SUPABASE_SECRET=<supabase-secret>
-SUPABASE_PUBLISHABLE_KEY=<supabase-anon-key>
+SUPABASE_SECRET=<backend-secret>
+SUPABASE_PUBLISHABLE_KEY=<publishable-key>
+REDIS_URL=redis://redis:6379/0
 ```
 
-For local Compose development, keep these values in `apps/backend/.env.local`.
+Docker development Compose overrides `REDIS_URL` to reach the Redis service. Judge variables control the isolated execution environment:
 
-For production, create `apps/backend/.env` with production values and start the stack from the repository root:
+| Variable | Default |
+| --- | --- |
+| `JUDGE_IMAGE` | `python:3.14-slim` |
+| `JUDGE_PULL_IMAGE` | `true` |
+| `JUDGE_TIMEOUT_SECONDS` | `10` |
+| `JUDGE_MEMORY_LIMIT` | `128m` |
+| `JUDGE_NANO_CPUS` | `1000000000` |
+| `JUDGE_PIDS_LIMIT` | `64` |
+| `JUDGE_STATUS_TTL_SECONDS` | `3600` |
+| `SUBMISSION_STALE_AFTER_SECONDS` | `900` |
+| `SUBMISSION_MAX_RECOVERIES` | `3` |
 
-```bash
-docker compose -f compose.production.yaml up -d --build
+Keep `SUPABASE_SECRET` and database credentials out of source control.
+
+## Source Layout
+
+```text
+app/
+├── api/v1/          # FastAPI routers
+├── core/            # settings, database, dependencies, Redis, Supabase
+├── models/          # SQLModel tables
+├── repository/      # database queries and writes
+├── schemas/         # Pydantic request/response models
+├── services/        # application workflows
+├── types/           # test-case types
+├── workers/         # Celery app and judge tasks
+├── exceptions.py    # normalized HTTP error handlers
+└── main.py          # application assembly
 ```
 
-The production Compose file binds the API to localhost for a host-level reverse proxy. The judge worker requires Docker socket access, so run it on a dedicated, trusted host.
+## API Routes
+
+Authentication:
+
+- `POST /api/v1/auth/signup`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/me`
+
+Problems:
+
+- `GET /api/v1/problems/`
+- `GET /api/v1/problems/{problem_id}`
+- `POST /api/v1/problems/` — admin
+- `PATCH /api/v1/problems/{problem_id}` — admin
+- `DELETE /api/v1/problems/{problem_id}` — admin
+
+Submissions:
+
+- `POST /api/v1/submission/` — authenticated
+- `GET /api/v1/submission/` — user's submissions
+- `GET /api/v1/submission/{submission_id}` — owner or admin
+- `WS /api/v1/submission/{submission_id}/ws?token=...`
+
+Only Python submissions are accepted.
+
+## Submission Flow
+
+1. The API validates the problem and source code.
+2. A submission and its JSON test-case payload are committed together with a `submission_outbox` row.
+3. Celery Beat dispatches due outbox rows to `judge_submission`.
+4. The worker claims the submission, starts a network-disabled container, and writes `solution.py` and a generated runner into `/tmp`.
+5. The runner executes `Solution().<fn_name>(*args)` for each test input.
+6. The worker persists accepted, wrong-answer, runtime-error, time-limit, or system-error state and test feedback.
+7. Redis exposes transient progress/status and the WebSocket sends updates until terminal completion.
 
 ## Models and Migrations
 
-- SQLModel table definitions live under `app/models/`.
-- Alembic is configured in `apps/backend/alembic`.
-- Initial schema migration: `0f1be5216f30_create_initial_schema_models.py`.
-- Initial RLS migration: `bf3f1bab7a24_add_initial_rls_policies.py`.
+SQLModel tables are in `app/models/`. The important tables are:
 
-From `apps/backend`:
+- `users`
+- `problem`
+- `submission`
+- `result`
+- `submission_outbox`
+
+Public `users.id` is linked to `auth.users.id`, and migrations add signup/delete synchronization triggers.
+
+Commands:
 
 ```bash
 uv run python -m alembic revision -m "describe change"
 uv run python -m alembic upgrade head
 uv run python -m alembic downgrade -1
+```
+
+## Docker Compose
+
+Development:
+
+```bash
+docker compose -f ../../compose.development.yaml up --build
+```
+
+Production:
+
+```bash
+docker compose -f ../../compose.production.yaml up -d --build
+```
+
+The Compose worker runs as root inside the container to access the Docker socket. Docker socket access is effectively host-root-equivalent and should be restricted to a trusted dedicated host.
+
+## Tests and Lint
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
 ```

@@ -1,172 +1,183 @@
-# Contributing to The Auto Judge
+# Contributing
 
-Thank you for your interest in contributing! This document outlines the workflows, conventions, and expectations for anyone contributing to this project.
+Contributions to the frontend, backend, migrations, tests, and documentation are welcome.
 
-> Documentation contributions are always welcome ❤
+## Development Setup
 
----
+Prerequisites:
 
-## Table of Contents
+- Node.js 24.22.x and pnpm 12.15.x
+- Python 3.14 and uv 0.13.6 or newer
+- Docker and Docker Compose
+- A Supabase project
 
-1. [Getting Started](#getting-started)
-2. [Branching Model](#branching-model)
-3. [Commit Conventions](#commit-conventions)
-4. [Pull Requests](#pull-requests)
-5. [Issues](#issues)
-6. [Code Style](#code-style)
-7. [Project Structure](#project-structure)
+Start with:
 
----
-
-## Getting Started
-
-1. **Fork** the repository and clone your fork locally.
-2. Create a new branch from `main` following the [branching conventions](#branching-model) below.
-3. Make your changes, then open a Pull Request targeting `main`.
-4. Ensure your PR passes any automated checks before requesting a review.
-
-> If you plan to work on a significant feature, open an Issue first to discuss the approach before writing code.
-
-### Local Tooling
-
-- Backend commands should use `uv run` from `apps/backend`.
-- Frontend commands should use `pnpm` from `apps/frontend`.
-- Create Alembic migrations through the CLI instead of writing new revision files by hand.
-- Keep temporary planning notes outside the repository docs once the permanent docs are updated.
-
----
-
-## Branching Model
-
-| Branch                         | Purpose                                       |
-| ------------------------------ | --------------------------------------------- |
-| `main`                         | Stable integration branch — always deployable |
-| `feature/<short-description>`  | New features or enhancements                  |
-| `fix/<short-description>`      | Bug fixes                                     |
-| `docs/<short-description>`     | Documentation-only changes                    |
-| `refactor/<short-description>` | Code cleanup with no behaviour change         |
-
-**Rules:**
-
-- Never commit directly to `main`.
-- Every change goes through a feature branch and a PR.
-- Branch names should be lowercase and hyphen-separated (e.g. `feature/submission-handler`, `fix/sandbox-timeout`).
-
----
-
-## Commit Conventions
-
-Commit messages must use the following prefixes so the history stays readable:
-
-| Prefix      | When to use                                 |
-| ----------- | ------------------------------------------- |
-| `feat:`     | A new feature or user-facing capability     |
-| `fix:`      | A bug fix                                   |
-| `docs:`     | Documentation changes only                  |
-| `refactor:` | Code restructuring with no behaviour change |
-| `test:`     | Adding or updating tests                    |
-| `chore:`    | Tooling, dependencies, CI config changes    |
-| `style:`    | Formatting, linting fixes (no logic change) |
-
-**Format:**
-
-```
-<prefix>: <short imperative summary>  (50 chars max)
-
-[Optional body — explain WHY, not just what]
-
-[Optional footer — e.g. Closes #42]
+```bash
+git clone https://github.com/kyzak-playz/the-auto-judge.git
+cd the-auto-judge
+cp apps/backend/.env.example apps/backend/.env.local
+cp apps/frontend/.env.example apps/frontend/.env.local
+docker compose -f compose.development.yaml up --build
+cd apps/frontend
+pnpm install
+pnpm dev
 ```
 
-**Examples:**
+Never commit real Supabase, database, or refresh-token credentials.
 
-```
-feat: add hint rate limiting to submission endpoint
+## Repository Layout
 
-fix: handle sandbox timeout edge case for C++ submissions
-
-docs: update architecture.md with DFD Level 1 details
-Closes #18
-```
-
----
-
-## Pull Requests
-
-- Target branch is always `main`.
-- Title should follow the same commit prefix convention (`feat:`, `fix:`, etc.).
-- Include the related Issue number in the PR description if one exists — e.g. `Closes #42` or `Relates to #15`.
-- Keep PRs focused: one feature or fix per PR. Avoid bundling unrelated changes.
-- Add a short description of **what** changed and **why**.
-- Request at least one reviewer before merging.
-
-**PR Description Template:**
-
-```
-## Summary
-Brief description of changes.
-
-## Related Issue
-Closes #<issue-number>
-
-## Type of Change
-- [ ] New feature
-- [ ] Bug fix
-- [ ] Documentation update
-- [ ] Refactor
-
-## Testing Done
-Describe any manual or automated testing performed.
+```text
+apps/frontend/src/app/       Next.js routes
+apps/frontend/src/components UI components
+apps/frontend/src/actions/   server actions
+apps/frontend/src/lib/       shared fetch and Supabase clients
+apps/backend/app/api/v1/     FastAPI routers
+apps/backend/app/models/     SQLModel tables
+apps/backend/app/repository/ database operations
+apps/backend/app/services/   application workflows
+apps/backend/app/workers/    Celery tasks
+apps/backend/tests/          pytest suite
+docs/                        permanent documentation
+rough/                       working notes
 ```
 
----
+## Branch and Commit Workflow
 
-## Issues
+Create a focused branch from `main`:
 
-- Apply a **predefined label** when creating an issue (e.g. `bug`, `enhancement`, `documentation`, `question`).
-- Write a **detailed description** — include steps to reproduce for bugs, or a clear use-case for feature requests.
-- For bugs, include: expected behaviour, actual behaviour, and environment details.
-- Avoid duplicate issues — search existing issues before opening a new one.
-
----
-
-## Code Style
-
-### Backend (Python / FastAPI)
-
-- Follow [PEP 8](https://peps.python.org/pep-0008/).
-- Use type hints on all function signatures.
-- Keep route handlers thin — business logic belongs in service/utility modules.
-
-### Frontend (TypeScript / Next.js)
-
-- Follow the existing ESLint and Prettier configuration.
-- Use functional components and React hooks.
-- Co-locate component styles using Tailwind utility classes; avoid inline `style` props.
-
-### General
-
-- Do not commit secrets, `.env` files, or credentials.
-- Do not leave `console.log` / `print` debug statements in production code.
-- Write self-documenting code; add comments only where the logic is non-obvious.
-
-### Documentation Updates
-
-- Update `README.md`, `docs/architecture.md`, or app-level READMEs when behavior, setup, or workflow changes.
-- If a setup step is still unfinished, document it as future work instead of implying it already exists.
-
----
-
-## Project Structure
-
-```
-the-auto-judge/
-├── apps/
-│   ├── frontend/       # Next.js UI (Vercel)
-│   └── backend/        # FastAPI gateway & API endpoints (VPS)
-├── docker/             # Dockerfiles for isolated execution sandboxes
-├── docs/               # Architecture docs, DFDs, ERD diagrams
-└── README.md
+```text
+feature/<short-description>
+fix/<short-description>
+docs/<short-description>
+refactor/<short-description>
+test/<short-description>
+chore/<short-description>
 ```
 
-See [docs/architecture.md](architecture.md) for the full system design.
+Use imperative commit summaries:
+
+```text
+feat: add submission status filter
+fix: recover stale judge tasks
+docs: update backend setup
+test: cover submission retry behavior
+```
+
+Do not commit directly to `main`. Open a pull request with a summary, testing performed, and any migration or environment changes.
+
+## Frontend Guidelines
+
+- Use Next.js App Router conventions under `apps/frontend/src/app`.
+- Use TypeScript and functional React components.
+- Use the existing Zustand auth store for session state.
+- Use `clientFetch` for authenticated API calls.
+- Use Tailwind utility classes with the existing visual conventions.
+- Keep public direct-Supabase reads limited to fields allowed by RLS.
+- Run checks before committing:
+
+```bash
+cd apps/frontend
+pnpm lint
+pnpm format:check
+pnpm build
+```
+
+Use Prettier for formatting:
+
+```bash
+pnpm format
+```
+
+## Backend Guidelines
+
+- Keep route handlers thin and place workflows in services.
+- Keep database operations in repositories.
+- Use Pydantic schemas for request and response data.
+- Use FastAPI dependencies for authentication and role enforcement.
+- Add or update type hints and handle FastAPI/SQLAlchemy exceptions consistently.
+- Use `uv` rather than direct global Python package installation.
+
+Run checks before committing:
+
+```bash
+cd apps/backend
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest
+```
+
+## Database Changes
+
+Use Alembic for schema changes:
+
+```bash
+cd apps/backend
+uv run python -m alembic revision -m "describe change"
+uv run python -m alembic upgrade head
+```
+
+Review migrations for:
+
+- Supabase `auth.users` dependencies
+- Enum additions
+- RLS policies
+- Foreign-key behavior
+- Existing-row backfills
+- Reversible downgrade behavior
+
+Do not hand-edit an applied migration unless the project explicitly resets or replaces that revision.
+
+## Testing
+
+Backend tests are pytest-based and cover API routes, auth, middleware, repositories, services, migrations, and worker behavior.
+
+Add or update tests for:
+
+- New route behavior
+- Authorization and role restrictions
+- Submission state transitions
+- Outbox dispatch and stale recovery
+- Pydantic validation
+- Migration changes
+
+Run the smallest relevant test first:
+
+```bash
+cd apps/backend
+uv run pytest tests/services/test_submission_flow.py
+```
+
+Then run the full backend suite when the change affects shared behavior.
+
+## Judge Changes
+
+Because the judge worker has Docker socket access:
+
+- Keep containers network-disabled
+- Preserve CPU, memory, PID, timeout, and filesystem limits
+- Never execute host shell commands with submission text
+- Clean up containers on success and failure
+- Add tests for status transitions and infrastructure retries
+
+## Documentation
+
+Update documentation when setup, routes, models, or architecture change:
+
+- Root [README](../README.md) for repository-wide setup
+- [Architecture](architecture.md) for system behavior
+- [Frontend README](../apps/frontend/README.md) for frontend workflows
+- [Backend README](../apps/backend/README.md) for API, worker, and migration workflows
+
+Do not edit `docs/diagrams/*`; diagrams are retained as historical context.
+
+## Pull Request Checklist
+
+- [ ] Code follows the existing frontend/backend structure
+- [ ] No secrets or local environment files are included
+- [ ] Authorization is tested for protected routes
+- [ ] Database migrations have been exercised
+- [ ] Frontend or backend checks have passed
+- [ ] Documentation matches changed behavior
+- [ ] Docker socket and judge security impact is considered

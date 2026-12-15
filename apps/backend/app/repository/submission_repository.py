@@ -79,11 +79,7 @@ class SubmissionRepository:
         execution_time_ms: float,
         message: str | None = None,
     ) -> bool:
-        submission = self.session.exec(
-            select(Submission)
-            .where(Submission.id == submission_id)
-            .with_for_update()
-        ).first()
+        submission = self.session.exec(select(Submission).where(Submission.id == submission_id).with_for_update()).first()
         if submission is None:
             raise ValueError(f"Submission {submission_id} does not exist")
         if submission.status not in {SubmissionStatus.PENDING, SubmissionStatus.RUNNING}:

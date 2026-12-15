@@ -39,7 +39,7 @@ def test_problem_model_default_uses_test_case_contract() -> None:
     problem = Problem(
         title="Calculator",
         difficulty=ProblemDifficulty.EASY,
-        )
+    )
 
     assert problem.test_case == {
         "inputs": [],

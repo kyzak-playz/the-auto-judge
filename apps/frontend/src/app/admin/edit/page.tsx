@@ -39,7 +39,11 @@ const difficultyStyles: Record<ProblemDifficulty, string> = {
   [ProblemDifficulty.HARD]: "border-rose-400/30 bg-rose-400/10 text-rose-300",
 };
 
-function EditProblemContent({requestedUuid}: {requestedUuid: string | null; }) {
+function EditProblemContent({
+  requestedUuid,
+}: {
+  requestedUuid: string | null;
+}) {
   const [problem, setProblem] = useState<EditableProblem>({
     id: requestedUuid || "",
     title: "",
@@ -66,7 +70,10 @@ function EditProblemContent({requestedUuid}: {requestedUuid: string | null; }) {
       { method: "GET", headers: { "Content-Type": "application/json" } }
     ).then((response) => {
       if (!response.success) {
-        console.error(`Failed to fetch problem details for UUID ${requestedUuid}:`, response.error);
+        console.error(
+          `Failed to fetch problem details for UUID ${requestedUuid}:`,
+          response.error
+        );
         return;
       }
       const detail = response.data;
@@ -311,7 +318,8 @@ function EditProblemContent({requestedUuid}: {requestedUuid: string | null; }) {
                     className="h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15"
                   />
                   <span className="mt-1 block text-xs text-slate-500">
-                    The judge calls Solution().&lt;method name&gt;(...) for each test case.
+                    The judge calls Solution().&lt;method name&gt;(...) for each
+                    test case.
                   </span>
                 </label>
                 <label className="block">

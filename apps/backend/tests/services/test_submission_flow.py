@@ -83,11 +83,7 @@ class RecordingSubmissionRepository:
         return submission
 
     def claim_for_execution(self, submission_id):
-        if (
-            self.submission is None
-            or self.submission.id != submission_id
-            or self.submission.status != SubmissionStatus.PENDING
-        ):
+        if self.submission is None or self.submission.id != submission_id or self.submission.status != SubmissionStatus.PENDING:
             return False
         self.submission.status = SubmissionStatus.RUNNING
         return True
@@ -119,6 +115,7 @@ def test_submission_runs_task_and_persists_final_result(monkeypatch, tmp_path: P
     problem_id = uuid4()
     test_case = {"inputs": [[2], [4]], "fn_name": "double", "outputs": [4, 8]}
     problem = SimpleNamespace(id=problem_id, test_case=test_case)
+
     class ProblemRepository:
         def __init__(self, *_: object) -> None:
             pass

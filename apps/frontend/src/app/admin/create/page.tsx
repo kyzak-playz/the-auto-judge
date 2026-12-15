@@ -113,37 +113,34 @@ export default function CreateProblemPage() {
 
   const submitProblem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const response = await clientFetch(
-      "/api/v1/problems/",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: problem.title,
-          description: problem.description,
-          start_code: problem.startCode,
-          difficulty: problem.difficulty,
-          test_case: {
-            fn_name: problem.fnName.trim(),
-            inputs: problem.testCases.map((testCase) => {
-              try {
-                const parsed = JSON.parse(testCase.input);
-                return Array.isArray(parsed) ? parsed : [parsed];
-              } catch {
-                return [testCase.input];
-              }
-            }),
-            outputs: problem.testCases.map((testCase) => {
-              try {
-                return JSON.parse(testCase.output);
-              } catch {
-                return testCase.output;
-              }
-            }),
-          },
-        }),
-      }
-    );
+    const response = await clientFetch("/api/v1/problems/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: problem.title,
+        description: problem.description,
+        start_code: problem.startCode,
+        difficulty: problem.difficulty,
+        test_case: {
+          fn_name: problem.fnName.trim(),
+          inputs: problem.testCases.map((testCase) => {
+            try {
+              const parsed = JSON.parse(testCase.input);
+              return Array.isArray(parsed) ? parsed : [parsed];
+            } catch {
+              return [testCase.input];
+            }
+          }),
+          outputs: problem.testCases.map((testCase) => {
+            try {
+              return JSON.parse(testCase.output);
+            } catch {
+              return testCase.output;
+            }
+          }),
+        },
+      }),
+    });
     if (response.success) {
       setSubmitted(true);
     }
@@ -253,7 +250,8 @@ export default function CreateProblemPage() {
                     className="h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15"
                   />
                   <span className="mt-1 block text-xs text-slate-500">
-                    The judge calls Solution().&lt;method name&gt;(...) for each test case.
+                    The judge calls Solution().&lt;method name&gt;(...) for each
+                    test case.
                   </span>
                 </label>
                 <label className="block">

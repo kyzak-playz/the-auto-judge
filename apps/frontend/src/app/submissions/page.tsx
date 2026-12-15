@@ -144,7 +144,9 @@ export default function SubmissionsPage() {
                           Evaluation running
                         </span>
                       ) : systemError ? (
-                        <span className="text-amber-300">Judge unavailable</span>
+                        <span className="text-amber-300">
+                          Judge unavailable
+                        </span>
                       ) : (
                         <span className="text-slate-400">
                           {submission.passed_tests}/{submission.total_tests}{" "}

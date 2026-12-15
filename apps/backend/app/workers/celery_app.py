@@ -21,9 +21,7 @@ from app.services.submission_outbox_service import SubmissionOutboxService
 logger = logging.getLogger(__name__)
 
 MAX_JUDGE_RETRIES = 3
-JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE = (
-    "We couldn't evaluate your submission due to a system issue. Please try again."
-)
+JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE = "We couldn't evaluate your submission due to a system issue. Please try again."
 
 celery_app = Celery(
     "the_auto_judge",
@@ -52,6 +50,7 @@ celery_app.conf.update(
         },
     },
 )
+
 
 def _write_files_to_container(client, container, files: dict[str, str]) -> None:
     bootstrap_source = """
@@ -110,9 +109,7 @@ for name in ("solution.py", "runner.py"):
         time.sleep(0.05)
 
     if exit_code != 0:
-        raise DockerException(
-            f"Failed to write submission files into judge container (exit code {exit_code})"
-        )
+        raise DockerException(f"Failed to write submission files into judge container (exit code {exit_code})")
 
 
 def _set_status(submission_id: str, status: dict) -> None:
@@ -167,7 +164,7 @@ def _parse_runner_output(output: bytes) -> list[dict]:
     marker = "__AUTO_JUDGE_RESULT__="
     for line in reversed(text.splitlines()):
         if line.startswith(marker):
-            return json.loads(line[len(marker):])
+            return json.loads(line[len(marker) :])
     raise RuntimeError("Judge runner did not return testcase results")
 
 
@@ -432,10 +429,7 @@ def judge_submission(
                 if status_payload is None:
                     return {"status": "duplicate", "submission_id": submission_id}
     except Exception as exc:
-        retries_exhausted = (
-            isinstance(exc, (SQLAlchemyError, DockerException))
-            and self.request.retries >= MAX_JUDGE_RETRIES
-        )
+        retries_exhausted = isinstance(exc, (SQLAlchemyError, DockerException)) and self.request.retries >= MAX_JUDGE_RETRIES
         if retries_exhausted:
             failed_update = {
                 "status": "failed",
@@ -455,10 +449,13 @@ def judge_submission(
                         message=JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE,
                     )
                     if not persisted:
-                        failed_update = _read_persisted_status(
-                            repository,
-                            submission_uuid,
-                        ) or failed_update
+                        failed_update = (
+                            _read_persisted_status(
+                                repository,
+                                submission_uuid,
+                            )
+                            or failed_update
+                        )
             finally:
                 _set_status(submission_id, failed_update)
         else:

@@ -39,9 +39,7 @@ def test_submit_creates_submission_and_outbox_payload() -> None:
     service.problem_repository.get_by_id.return_value = problem
     service.repository = submission_repository
 
-    response = service.submit(
-        SubmitSchema(problem_id=str(problem_id), code="def solve(value): return value", language="python")
-    )
+    response = service.submit(SubmitSchema(problem_id=str(problem_id), code="def solve(value): return value", language="python"))
 
     submission, payload = submission_repository.create_with_outbox.call_args.args
     assert str(submission.id) == response.submission_id
@@ -62,18 +60,24 @@ def test_submission_socket_token_round_trip() -> None:
 
     token = service.create_socket_token(submission_id)
 
-    assert service_module.SubmissionService.decode_socket_token_for_submission(
-        submission_id,
-        token,
-    ) is not None
+    assert (
+        service_module.SubmissionService.decode_socket_token_for_submission(
+            submission_id,
+            token,
+        )
+        is not None
+    )
     assert not service_module.SubmissionService.verify_socket_token_for_submission(
         uuid4(),
         token,
     )
-    assert service_module.SubmissionService.decode_socket_token_for_submission(
-        submission_id,
-        f"{token}tampered",
-    ) is None
+    assert (
+        service_module.SubmissionService.decode_socket_token_for_submission(
+            submission_id,
+            f"{token}tampered",
+        )
+        is None
+    )
 
 
 def test_submission_detail_is_available_before_result_exists() -> None:

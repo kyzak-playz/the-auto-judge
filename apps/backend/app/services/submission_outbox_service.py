@@ -37,9 +37,7 @@ class SubmissionOutboxService:
             try:
                 submission = session.get(Submission, event.submission_id)
                 if submission is None:
-                    raise ValueError(
-                        f"Submission {event.submission_id} no longer exists"
-                    )
+                    raise ValueError(f"Submission {event.submission_id} no longer exists")
                 publish(
                     task_id=str(event.submission_id),
                     kwargs={
@@ -79,9 +77,7 @@ class SubmissionOutboxService:
             select(Submission, SubmissionOutbox)
             .join(SubmissionOutbox, SubmissionOutbox.submission_id == Submission.id)
             .where(
-                Submission.status.in_(
-                    [SubmissionStatus.PENDING, SubmissionStatus.RUNNING]
-                ),
+                Submission.status.in_([SubmissionStatus.PENDING, SubmissionStatus.RUNNING]),
                 Submission.updated_at <= cutoff,
             )
             .with_for_update(skip_locked=True)
@@ -89,10 +85,7 @@ class SubmissionOutboxService:
 
         recovered = 0
         for submission, event in rows:
-            if (
-                submission.status == SubmissionStatus.PENDING
-                and event.dispatched_at is None
-            ):
+            if submission.status == SubmissionStatus.PENDING and event.dispatched_at is None:
                 continue
 
             if event.recovery_count < max_recoveries:
@@ -112,9 +105,7 @@ class SubmissionOutboxService:
                 "tests": [],
                 "message": "Judge task did not complete after repeated recovery attempts.",
             }
-            result = session.exec(
-                select(Result).where(Result.submission_id == submission.id)
-            ).first()
+            result = session.exec(select(Result).where(Result.submission_id == submission.id)).first()
             if result is None:
                 result = Result(
                     submission_id=submission.id,
@@ -133,4 +124,3 @@ class SubmissionOutboxService:
 
         session.commit()
         return recovered
-

@@ -59,7 +59,7 @@ def test_get_current_user_returns_application_profile() -> None:
 
 def test_get_current_user_rejects_missing_profile() -> None:
     session = MagicMock(spec=Session)
-    session.get.return_value = None # Simulate that the user profile is not found in the database.
+    session.get.return_value = None  # Simulate that the user profile is not found in the database.
 
     with pytest.raises(HTTPException) as exc_info:
         get_current_user(uuid4(), session)

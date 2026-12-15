@@ -69,10 +69,7 @@ async def submission_updates(
         # and using it in the WebSocket context could lead to issues with session management or transaction handling.
         with Session(engine) as websocket_session:
             submission = websocket_session.get(Submission, submission_uuid)
-            if (
-                submission is None
-                or str(submission.user_id) != str(token_payload["user_id"])
-            ):
+            if submission is None or str(submission.user_id) != str(token_payload["user_id"]):
                 await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
                 return
 

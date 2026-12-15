@@ -122,11 +122,7 @@ def test_recover_stale_submission_records_terminal_system_error() -> None:
 
     assert recovered == 0
     assert submission.status == SubmissionStatus.SYSTEM_ERROR
-    result = next(
-        call.args[0]
-        for call in session.add.call_args_list
-        if hasattr(call.args[0], "ai_feedback")
-    )
+    result = next(call.args[0] for call in session.add.call_args_list if hasattr(call.args[0], "ai_feedback"))
     assert result.ai_feedback["total_tests"] == 2
     assert result.ai_feedback["message"]
     session.commit.assert_called_once()

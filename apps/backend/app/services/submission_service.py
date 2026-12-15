@@ -70,9 +70,11 @@ class SubmissionService:
 
     def create_socket_token(self, submission_id: UUID) -> str:
         expires_at = int(time.time()) + 3600
-        payload = base64.urlsafe_b64encode(
-            json.dumps({"submission_id": str(submission_id), "user_id": str(self.user.id), "exp": expires_at}).encode()
-        ).decode().rstrip("=")
+        payload = (
+            base64.urlsafe_b64encode(json.dumps({"submission_id": str(submission_id), "user_id": str(self.user.id), "exp": expires_at}).encode())
+            .decode()
+            .rstrip("=")
+        )
         signature = hmac.new(settings.supabase_secret.encode(), payload.encode(), hashlib.sha256).digest()
         return f"{payload}.{base64.urlsafe_b64encode(signature).decode().rstrip('=')}"
 
@@ -87,15 +89,9 @@ class SubmissionService:
             signature = base64.urlsafe_b64decode(signature_segment + "=" * (-len(signature_segment) % 4))
             if not hmac.compare_digest(signature, expected):
                 return False
-            payload = json.loads(
-                base64.urlsafe_b64decode(payload_segment + "=" * (-len(payload_segment) % 4)).decode()
-            )
-            return (
-                payload["submission_id"] == str(submission_id)
-                and payload["user_id"] == str(self.user.id)
-                and payload["exp"] >= int(time.time())
-            )
-        except (ValueError, KeyError, json.JSONDecodeError, binascii.Error):
+            payload = json.loads(base64.urlsafe_b64decode(payload_segment + "=" * (-len(payload_segment) % 4)).decode())
+            return payload["submission_id"] == str(submission_id) and payload["user_id"] == str(self.user.id) and payload["exp"] >= int(time.time())
+        except ValueError, KeyError, json.JSONDecodeError, binascii.Error:
             return False
 
     @staticmethod
@@ -113,9 +109,7 @@ class SubmissionService:
             signature = base64.urlsafe_b64decode(signature_segment + "=" * (-len(signature_segment) % 4))
             if not hmac.compare_digest(signature, expected):
                 return None
-            payload = json.loads(
-                base64.urlsafe_b64decode(payload_segment + "=" * (-len(payload_segment) % 4)).decode()
-            )
+            payload = json.loads(base64.urlsafe_b64decode(payload_segment + "=" * (-len(payload_segment) % 4)).decode())
             if (
                 payload["submission_id"] != str(submission_id)
                 or not isinstance(payload["user_id"], str)
@@ -124,15 +118,18 @@ class SubmissionService:
             ):
                 return None
             return payload
-        except (ValueError, KeyError, json.JSONDecodeError, binascii.Error):
+        except ValueError, KeyError, json.JSONDecodeError, binascii.Error:
             return None
 
     @staticmethod
     def verify_socket_token_for_submission(submission_id: UUID, token: str) -> bool:
-        return SubmissionService.decode_socket_token_for_submission(
-            submission_id,
-            token,
-        ) is not None
+        return (
+            SubmissionService.decode_socket_token_for_submission(
+                submission_id,
+                token,
+            )
+            is not None
+        )
 
     def get_status(self, submission_id: UUID) -> dict | None:
         value = get_redis().get(f"submission:{submission_id}:status")
@@ -199,10 +196,7 @@ class SubmissionService:
         submission, problem, result = detail
         feedback = (result.ai_feedback or {}) if result is not None else {}
         test_values = feedback.get("tests", [])
-        tests = [
-            SubmissionTestResultSchema.model_validate(test)
-            for test in test_values
-        ]
+        tests = [SubmissionTestResultSchema.model_validate(test) for test in test_values]
         return SubmissionDetailSchema(
             submission_id=str(submission.id),
             status=submission.status.value,

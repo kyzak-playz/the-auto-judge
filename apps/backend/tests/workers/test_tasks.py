@@ -76,9 +76,7 @@ def test_write_files_to_container_streams_files_to_tmpfs() -> None:
     def read_files() -> None:
         try:
             header = read_payload(8)
-            received_files.append(
-                json.loads(read_payload(int.from_bytes(header, "big")))
-            )
+            received_files.append(json.loads(read_payload(int.from_bytes(header, "big"))))
         finally:
             docker_socket.close()
 
@@ -169,10 +167,7 @@ def test_judge_submission_formats_test_results_and_cleans_up(monkeypatch: pytest
     assert result["result"]["status"] == "wrong_answer"
     assert result["result"]["passed_tests"] == 1
     assert result["result"]["total_tests"] == 2
-    assert [
-        {key: test[key] for key in ("name", "input", "expected", "actual", "passed")}
-        for test in result["result"]["tests"]
-    ] == [
+    assert [{key: test[key] for key in ("name", "input", "expected", "actual", "passed")} for test in result["result"]["tests"]] == [
         {
             "name": "Test case 1",
             "input": "[1]",
@@ -195,9 +190,7 @@ def test_judge_submission_formats_test_results_and_cleans_up(monkeypatch: pytest
         container,
         {
             "solution.py": "def double(value): return value * 2",
-            "runner.py": worker_module._runner_source(
-                {"inputs": [[1], [2]], "fn_name": "double", "outputs": [2, 5]}
-            ),
+            "runner.py": worker_module._runner_source({"inputs": [[1], [2]], "fn_name": "double", "outputs": [2, 5]}),
         },
     )
     container.remove.assert_called_once_with(force=True)

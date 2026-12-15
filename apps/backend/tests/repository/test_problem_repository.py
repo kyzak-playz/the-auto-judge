@@ -24,8 +24,9 @@ class _ExecResult:
         return self._first
 
 
-def _make_repository(session: Session|None=None) -> ProblemRepository:
+def _make_repository(session: Session | None = None) -> ProblemRepository:
     return ProblemRepository(MagicMock(role=UserRole.ADMIN, spec=AuthenticatedUser), session or MagicMock())
+
 
 def _make_problem(**overrides: Any) -> Problem:
     defaults: dict[str, Any] = {
@@ -35,6 +36,7 @@ def _make_problem(**overrides: Any) -> Problem:
         "updated_at": datetime.now(tz=UTC),
     }
     return Problem(**(defaults | overrides))
+
 
 def test_create_adds_problem_and_commits() -> None:
     session = MagicMock(spec=Session)

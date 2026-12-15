@@ -98,30 +98,36 @@ type SubmissionStatus = "idle" | "starting" | "running" | "error";
 
 const Page = ({ params }: PageProps) => {
   const router = useRouter();
-  const [code, setCode] = useState<string>("");
+  const [codeState, setCodeState] = useState({
+    problemId: "",
+    value: "",
+  });
   const [submissionStatus, setSubmissionStatus] =
     useState<SubmissionStatus>("idle");
   const [submissionProgress, setSubmissionProgress] = useState(0);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
 
-  const onCodeChange = useCallback((val: string) => {
-    setCode(val);
-  }, []);
-
   const { problemid } = use(params);
   const { data, loading, error, runFetch } = useClientFetch<ProblemDetail>();
 
   useEffect(() => {
-    setCode("");
     void runFetch(`/api/v1/problems/${encodeURIComponent(problemid)}`, init);
   }, [problemid, runFetch]);
 
-  useEffect(() => {
-    if (data?.id === problemid) {
-      setCode(data.start_code);
-    }
-  }, [data, problemid]);
+  const code =
+    codeState.problemId === problemid
+      ? codeState.value
+      : data?.id === problemid
+        ? data.start_code
+        : "";
+
+  const onCodeChange = useCallback(
+    (val: string) => {
+      setCodeState({ problemId: problemid, value: val });
+    },
+    [problemid]
+  );
 
   useEffect(
     () => () => {
@@ -130,7 +136,7 @@ const Page = ({ params }: PageProps) => {
     []
   );
 
-  if (loading) {
+  if (loading || (data !== null && data.id !== problemid)) {
     return (
       <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-6 text-slate-400">
         Loading problem...

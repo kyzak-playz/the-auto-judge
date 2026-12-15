@@ -203,17 +203,16 @@ export default function SubmissionResultPage({ params }: PageProps) {
               <Info className="size-5 text-amber-400" />
               <div>
                 <h2 className="font-semibold text-white">Evaluation summary</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Live judge result
-                </p>
+                <p className="mt-1 text-xs text-slate-500">Live judge result</p>
               </div>
             </div>
             <p className="leading-7 text-slate-300">
               {systemError
-                ? result.message ??
-                  "The judge could not evaluate this submission. Please try again later."
+                ? (result.message ??
+                  "The judge could not evaluate this submission. Please try again later.")
                 : inProgress
-                  ? result.message ?? "The judge is evaluating your submission."
+                  ? (result.message ??
+                    "The judge is evaluating your submission.")
                   : result.status === "accepted"
                     ? "All test cases passed."
                     : result.status === "wrong_answer"
@@ -255,7 +254,9 @@ export default function SubmissionResultPage({ params }: PageProps) {
                     )}
                     <div>
                       <p className="font-medium text-white">{test.name}</p>
-                      <p className="mt-1 text-xs text-slate-500">{test.input}</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {test.input}
+                      </p>
                     </div>
                   </div>
                   <div>

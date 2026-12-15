@@ -30,8 +30,7 @@ class FakeRepo:
                 id=uuid4(),
                 title="Two Sum",
                 difficulty=ProblemDifficulty.EASY,
-                updated_at = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC),
-
+                updated_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC),
             )
         ]
 
@@ -54,6 +53,7 @@ class FakeRepo:
 
     def get_detail(self, submission_id):
         return self.get_detail_result
+
 
 def test_get_all_problems_returns_repo_result(monkeypatch):
     monkeypatch.setattr(service_module, "problem_repository", FakeRepo)
@@ -138,9 +138,7 @@ def test_problem_detail_includes_starter_code(monkeypatch: pytest.MonkeyPatch) -
 def test_problem_update_schema_accepts_starter_code() -> None:
     update = ProblemUpdateSchema(start_code="def solve():\n    return 42")
 
-    assert update.model_dump(exclude_unset=True) == {
-        "start_code": "def solve():\n    return 42"
-    }
+    assert update.model_dump(exclude_unset=True) == {"start_code": "def solve():\n    return 42"}
 
 
 def test_get_one_problem_raises_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,141 +1,160 @@
-# The Auto Judge ⚖️
+# The Auto Judge
 
-**An Intelligent Code Evaluation Platform**
+The Auto Judge is a full-stack programming problem platform built with Next.js and FastAPI. It supports Supabase-backed authentication, public and authenticated problem APIs, Python submission execution through an isolated Docker container, durable Celery dispatch, and live submission updates over WebSockets.
 
-> Developed as a final-year project for the Bachelor of Computer Applications (BCA) program.
-
-**The Auto Judge** is a scalable, asynchronous platform that securely executes student code submissions, scores them against predefined test cases, and delivers structured AI-driven feedback and contextual hints via the Gemini API — all without blocking the API or exposing the host system.
-
----
-
-## 🚀 Features
-
-| Feature                      | Description                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Secure Sandbox Execution** | Untrusted code runs inside ephemeral, network-isolated Docker containers with strict CPU, memory, and time limits         |
-| **Asynchronous Processing**  | Submissions are queued via Redis and processed by Celery workers, keeping the API non-blocking and horizontally scalable  |
-| **AI-Powered Feedback**      | Gemini API provides structured code reviews, time-complexity analysis, and contextual hints without spoiling the solution |
-| **Hint System**              | Students can request contextual hints per submission; hint usage is tracked and limited per submission                    |
-| **Role-Based Access**        | Students submit and view results; Admins/Teachers manage problems, test cases, and review performance reports             |
-| **Robust Authentication**    | HTTP-Only cookies issued by FastAPI; hybrid bearer + refresh-cookie flow is deferred                                      |
-| **Responsive UI**            | Modern, accessible interface built with Next.js, Tailwind CSS, and shadcn/ui components                                   |
-
----
-
-## 💻 Technology Stack
-
-| Layer                | Technology                                                         |
-| -------------------- | ------------------------------------------------------------------ |
-| **Frontend**         | Next.js (App Router), React, TypeScript, Tailwind CSS, shadcn/ui   |
-| **Backend**          | FastAPI (Python), SQLModel, psycopg3 (`psycopg[binary,pool]`)      |
-| **Task Queue**       | Celery + Redis                                                     |
-| **Execution Engine** | Docker isolated sandbox containers                                 |
-| **Database**         | Supabase PostgreSQL (+ pgvector for future semantic search)        |
-| **Auth**             | Supabase Python SDK (backend) + HttpOnly refresh-token cookie flow |
-| **AI Integration**   | Google Gemini API                                                  |
-| **Frontend Hosting** | Vercel CDN                                                         |
-| **Backend Hosting**  | Dedicated VPS                                                      |
-
----
-
-## 🏗️ Architecture
-
-The system follows an **async, event-driven architecture** on a dedicated VPS, with the frontend served globally via Vercel's CDN.
-
-```
-User Device → Vercel (Next.js) → FastAPI → Redis/Celery → Docker Sandbox
-												 ↓                         ↓
-									 Supabase (PostgreSQL)      Gemini API (AI Feedback)
-```
-
-See [docs/architecture.md](docs/architecture.md) for the full design breakdown, including DFD Level 0, DFD Level 1, ERD, deployment diagram, and security decisions.
-
----
-
-## 📂 Project Structure
-
-This project is a **monorepo** separating the stateless frontend from the stateful backend execution environment.
+This repository is a monorepo:
 
 ```text
 the-auto-judge/
-├── apps/
-│   ├── frontend/       # Next.js UI — deployed via Vercel
-│   └── backend/        # FastAPI gateway & API endpoints — deployed via VPS
-├── compose.development.yaml  # Local backend stack with source mounts and reload
-├── compose.production.yaml   # Production backend stack
-├── docker/             # Dockerfiles for isolated execution sandboxes
-├── docs/               # Architecture docs, DFD & ERD diagrams
-│   ├── architecture.md
-│   ├── CONTRIBUTING.md
-│   └── diagrams/
-└── README.md
+├── apps/frontend/             # Next.js application
+├── apps/backend/              # FastAPI, SQLModel, Celery, and Alembic
+├── compose.development.yaml   # Local Redis/API/worker/beat stack
+├── compose.production.yaml    # Production-style backend stack
+├── docs/                      # Architecture and contribution documentation
+└── rough/                     # Working notes and documentation task references
 ```
 
----
+## Implemented Features
 
-## 🛠️ Getting Started
+- Supabase signup, login, refresh, logout, and authenticated profile lookup
+- Public problem browsing from the frontend Supabase client
+- Authenticated problem listing/detail and admin problem create/update/delete
+- Python-only code submission
+- Docker-based, network-disabled execution with CPU, memory, PID, timeout, and read-only filesystem controls
+- Redis-backed Celery task delivery
+- Transactional submission outbox dispatch
+- Celery Beat recovery for stale submissions
+- Submission progress and terminal results through Redis status payloads and WebSockets
+- Submission listing/detail restricted to the requesting user unless the user is an admin
 
-This root README covers the shared project setup and local development flow. Detailed service-specific setup should live with each app so frontend and backend instructions can evolve independently.
+AI-generated feedback and hint endpoints are not implemented in the current codebase.
 
-### Prerequisites
+## Technology
 
-Install these before working locally:
+| Area | Current implementation |
+| --- | --- |
+| Frontend | Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4 |
+| Backend | FastAPI, SQLModel, Pydantic, psycopg 3 |
+| Auth and database | Supabase Auth and Supabase PostgreSQL |
+| Queue | Redis 7 and Celery |
+| Judge | Docker SDK, ephemeral containers, Python 3.14 image |
+| Migrations | Alembic |
+| Package management | pnpm in the frontend, uv in the backend |
 
-- Node.js and npm
-- Python 3.11+
-- Docker
-- Docker Compose
-- A Supabase project
-- A Gemini API key
+## Prerequisites
 
-### Basic Setup
+- Node.js 24.22.x and pnpm 12.15.x
+- Python 3.14 and uv 0.13.6 or newer
+- Docker with the Docker Compose plugin
+- A Supabase project with PostgreSQL and Auth configured
+- Access to the host Docker socket for the judge worker
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/kyzak-playz/the-auto-judge.git
-   cd the-auto-judge
-   ```
-2. Prepare environment variables for both services:
-   - frontend variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_SB_PUBLISHABLE_KEY` and `BACKEND_URL`.
-   - backend variables: `DATABASE_URI`, `SUPABASE_URL`, `SUPABASE_SECRET`, `SUPABASE_PUBLISHABLE_KEY`, and app/runtime settings
-   - development backend file: `apps/backend/.env.local`
-   - production backend file: `apps/backend/.env` (keep secrets out of version control)
-3. Make sure Docker is running before starting the backend stack with Docker Compose.
-4. Use app-level package managers:
-   - frontend (`apps/frontend`) uses `pnpm`
-   - backend (`apps/backend`) will use `uv`
-   - backend local dev helper: `make -C apps/backend dev`
+Python versions outside `>=3.14,<3.15` are outside the backend package constraint.
 
-### Local Development Flow
+## Local Development
 
-Use this order when running the system locally:
+### 1. Configure environment files
 
-1. Start the backend services with Docker Compose from the repo root:
-   ```bash
-   docker compose -f compose.development.yaml up --build
-   ```
-2. Start the Next.js frontend locally
+Copy the templates:
 
-The Compose stack starts Redis, the FastAPI backend, the Celery worker, and Celery beat for outbox dispatch and stale-submission recovery. It keeps backend code mounted for live reload and reads backend configuration from `apps/backend/.env.local`.
+```bash
+cp apps/backend/.env.example apps/backend/.env.local
+cp apps/frontend/.env.example apps/frontend/.env.local
+```
 
-### Production Deployment
+Backend development values are read from `apps/backend/.env.local`. Required settings are:
 
-Create `apps/backend/.env` with the production backend settings, then start the production stack from the repository root:
+- `DATABASE_URI`
+- `SUPABASE_URL`
+- `SUPABASE_SECRET`
+- `SUPABASE_PUBLISHABLE_KEY`
+
+Optional judge settings are documented in [apps/backend/.env.example](apps/backend/.env.example).
+
+Frontend values are:
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_SB_PUBLISHABLE_KEY`
+- `BACKEND_URL`
+
+### 2. Start backend infrastructure
+
+From the repository root:
+
+```bash
+docker compose -f compose.development.yaml up --build
+```
+
+This starts Redis, the FastAPI API on `127.0.0.1:8000`, a Celery worker, and Celery Beat. The worker mounts `/var/run/docker.sock` and must remain trusted.
+
+### 3. Start the frontend
+
+```bash
+cd apps/frontend
+pnpm install
+pnpm dev
+```
+
+The frontend runs at `http://localhost:3000`.
+
+## Backend-only Development
+
+```bash
+cd apps/backend
+uv sync --frozen
+make dev
+```
+
+Run migrations and tests:
+
+```bash
+cd apps/backend
+uv run python -m alembic upgrade head
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+## Frontend-only Development
+
+```bash
+cd apps/frontend
+pnpm install
+pnpm dev
+pnpm lint
+pnpm format:check
+pnpm build
+```
+
+## Production Compose
+
+Create `apps/backend/.env` with production values, then run:
 
 ```bash
 docker compose -f compose.production.yaml up -d --build
 ```
 
-The production stack does not mount source code, requires the production env file, persists Redis data, and binds the API to localhost for a host-level reverse proxy. The judge worker still needs access to the Docker socket to launch isolated execution containers; run it on a dedicated, trusted host.
+The API binds to `127.0.0.1:8000`, Redis persists data in the `redis-data` volume, and no source tree is mounted. Put a TLS reverse proxy in front of the API and restrict worker host access.
 
----
+## API Surface
 
-## 🤝 Contributing
+The OpenAPI schema is available at `http://localhost:8000/openapi.json` while the API is running.
 
-Contributions are welcome! Please read [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for branching conventions, commit message format, PR guidelines, and code style expectations before opening a PR.
+Main route groups:
 
----
+- `/api/v1/auth`
+- `/api/v1/problems`
+- `/api/v1/submission`
 
-## 📄 License
+Submission updates use `ws(s)://.../api/v1/submission/{submission_id}/ws?token=...`.
 
-This project is licensed under the terms of the [LICENSE](LICENSE) file in the root of this repository.
+## Documentation
+
+- [System architecture](docs/architecture.md)
+- [Contribution guide](docs/CONTRIBUTING.md)
+- [Frontend README](apps/frontend/README.md)
+- [Backend README](apps/backend/README.md)
+
+## License
+
+See [LICENSE](LICENSE).

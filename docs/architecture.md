@@ -1,262 +1,212 @@
-# Architecture Overview
+# Architecture
 
-**The Auto Judge** is an intelligent, automated code evaluation platform designed for students and teachers. Students submit code solutions to programming problems; the system executes them in an isolated sandbox, scores them against test cases, and delivers AI-generated feedback and hints via the Gemini API.
+The Auto Judge is a monorepo with a Next.js frontend and FastAPI backend. Supabase provides authentication and PostgreSQL storage. Redis and Celery provide durable asynchronous submission dispatch and execution. Celery workers run Python submissions in ephemeral Docker containers.
 
----
+## System Overview
 
-## Table of Contents
-
-1. [System Context (DFD Level 0)](#1-system-context-dfd-level-0)
-2. [Deployment Architecture](#2-deployment-architecture)
-3. [Data Flow (DFD Level 1)](#3-data-flow-dfd-level-1)
-4. [Database Schema (ERD)](#4-database-schema-erd)
-5. [Component Breakdown](#5-component-breakdown)
-6. [Security Design](#6-security-design)
-7. [Suggested Improvements & Missing Pieces](#7-suggested-improvements--missing-pieces)
-
----
-
-## 1. System Context (DFD Level 0)
-
-![ DFD Level 0](<diagrams/Auto Judge-DFD Level 0.jpg>)
-
-At the highest level, the system has three external actors:
-
-| Actor                          | Interactions                                                                                              |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| **User (Student)**             | Sends login credentials and source code + Problem ID; receives evaluation results, score, and AI feedback |
-| **Admin / Teacher**            | Sends admin login, test cases, and problems; receives student performance reports and student status logs |
-| **AI Language Model (Gemini)** | Receives raw execution output and source code; returns structured intelligent code review and hints       |
-
----
-
-## 2. Deployment Architecture
-
-![ System Architecture](<diagrams/Auto Judge-Architecture.jpg>)
-
-### Infrastructure Overview
-
-```
-User Device
-    │
-    ▼
-Vercel CDN  ──── Next.js Frontend (SSR/SSG)
-    │  REST API (HTTPS)
-    ▼
-┌──────────────────── Dedicated VPS ─────────────────────┐
-│                                                         │
-│  FastAPI Backend  ──► Celery Task Queue (Redis)         │
-│        │                       │                        │
-│        │               Worker Process                   │
-│        │                       │                        │
-│        │               Docker Sandbox                   │
-│        │                                                │
-│   SQL queries & Auth Validation                         │
-└────────────────────────────────────────────────────────┘
-         │
-         ▼
-   PostgreSQL + Supabase Auth
-         │
-         ▼               ◄──── Gemini API
-   Result saved
+```text
+Browser
+  |
+  | HTTPS
+  v
+Next.js 16 / React 19
+  |                         |
+  | bearer-authenticated    | public problem reads
+  | backend API calls       v
+  v                     Supabase
+FastAPI -----------------> PostgreSQL
+  |
+  | create submission + outbox row
+  v
+PostgreSQL
+  ^
+  | poll outbox
+Celery Beat -> Redis <-> Celery Worker
+                              |
+                              | Docker API
+                              v
+                        Judge container
 ```
 
-### Authentication Flow
+The frontend also has direct Supabase read access for the public problem list. Mutating operations, authenticated profile reads, and submission operations go through FastAPI.
 
-- User authenticates via the FastAPI backend auth routes under `/api/v1/auth`.
-- The backend uses the Supabase Python SDK with an **HTTP-Only refresh token cookie** flow.
-- The current Supabase SDK integration is functional but not fully stateless-friendly.
-- Logout currently creates a temporary in-memory session from request credentials before signout, because the SDK signout operation depends on session state available in memory.
-- A single shared Supabase auth client was intentionally avoided because user context can override client state; auth routes currently create a new client instance per request.
+## Components
 
-- Centralized HTTP and validation exception handlers were introduced (`app/exceptions.py`) and registered in the application startup to normalize error responses and simplify frontend error handling.
-- The frontend implements an `AuthGuard` overlay and small client-side proxy (`apps/frontend/src/proxy.ts`) to improve local cookie-based flows and enable the auth UI (login/signup/refresh/logout) without brittle CORS or token passthrough configurations.
+### Frontend
 
-Recommendation: validate end-to-end auth flows (signup/login/refresh/logout) after pulling these updates and running the local Compose stack alongside the frontend dev server.
+- Next.js App Router with React and TypeScript
+- Tailwind CSS and Radix/Base UI components
+- CodeMirror for Python editing
+- Zustand for access-token/profile state
+- HTTP-only refresh-token cookie managed by Next.js server actions
+- WebSocket client for submission progress
 
-### Code Execution Flow
+Protected frontend routes are represented by `/admin`, `/profile`, `/dashboard`, and `/problems` proxy matching. The proxy checks only for the refresh-token cookie; API authorization is still enforced by FastAPI.
 
-1. Frontend submits source code + problem ID via REST API.
-2. FastAPI validates the session, persists the submission, then **pushes a task** to the Celery queue backed by Redis.
-3. A **Worker** picks up the task and spawns a **Docker Isolated Sandbox** to run the code against test cases.
-4. Execution results (stdout, stderr, runtime) are returned to the Worker.
-5. The Worker writes the evaluated result to PostgreSQL and optionally calls **Gemini API** for AI feedback.
-6. The frontend polls or receives the result and displays it to the student.
+### Backend
 
----
+- FastAPI application assembled in `app/main.py`
+- Pydantic request/response schemas
+- SQLModel and SQLAlchemy repositories
+- Supabase Python SDK for Auth
+- psycopg for PostgreSQL
+- Redis for status payloads and Celery broker/backend
+- Celery for worker and Beat tasks
 
-## 3. Data Flow (DFD Level 1)
+The API mounts three route groups:
 
-![ DFD Level 1](<diagrams/Auto Judge-DFD Level 1.jpg>)
+```text
+/api/v1/auth
+/api/v1/problems
+/api/v1/submission
+```
 
-### Processes
-
-| Process ID | Name                 | Responsibility                                                                                                                       |
-| ---------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **1.0**    | Auth Service         | Authenticates students and admins; reads/writes D1 User Store                                                                        |
-| **2.0**    | Submission Handler   | Receives source code + problem ID from authenticated students; writes to D2 Submission Store; dispatches to 4.0                      |
-| **3.0**    | Problem Manager      | Admin CRUD for problems and test cases; reads/writes D3 Problem Store; serves problem lists to students                              |
-| **4.0**    | Evaluation Engine    | Runs code in Docker sandbox against test cases from D3; calculates score and execution time; writes to D4 Result Store; triggers 5.0 |
-| **5.0**    | Intelligent Analysis | Sends source code + execution output to Gemini API; stores AI feedback JSON                                                          |
-| **6.0**    | Hint Generator       | On student hint request (Problem ID), queries D4 Result Store and calls AI LM; returns contextual hint to student                    |
+FastAPI startup validates required configuration. In development, database connection failures warn and allow startup to continue; in production, startup fails.
 
 ### Data Stores
 
-| Store                   | Maps&nbsp;To       | Contents                                            |
-| ----------------------- | ------------------ | --------------------------------------------------- |
-| **D1** User Store       | `user` table       | Credentials, roles                                  |
-| **D2** Submission Store | `submission` table | Source code, language, status, hints used           |
-| **D3** Problem Store    | `problem` table    | Problem description, difficulty, test cases (JSONB) |
-| **D4** Result Store     | `result` table     | Score, AI feedback JSON, execution time             |
+SQLModel uses public PostgreSQL tables:
 
----
+| Table | Responsibility |
+| --- | --- |
+| `users` | Application profile linked to Supabase `auth.users` |
+| `problem` | Title, description, difficulty, test cases, and starter code |
+| `submission` | User, problem, source code, language, and lifecycle status |
+| `result` | Score, execution time, and test/feedback JSON |
+| `submission_outbox` | Durable payload and retry metadata for judge dispatch |
 
-## 4. Database Schema (ERD)
+Submission and result records use UUID primary keys. A submission has at most one result.
 
-![ ERD](<diagrams/Auto Judge-ERD.jpg>)
+Alembic migrations also create RLS and synchronization policies/triggers where applicable. Supabase Auth remains the source of credentials; `public.users` is the application profile source.
 
-### Tables
+## Authentication
 
-#### `user`
+Signup and login use Supabase Auth and return an access token and refresh token. The frontend stores the access token in Zustand and an HTTP-only refresh-token cookie. Protected API calls send the access token as:
 
-| Column     | Type                      | Constraint       |
-| ---------- | ------------------------- | ---------------- |
-| `user_id`  | UUID                      | PK               |
-| `username` | VARCHAR                   | NOT NULL         |
-| `email`    | VARCHAR                   | NOT NULL, UNIQUE |
-| `role`     | ENUM (`student`, `admin`) | NOT NULL         |
-
-#### `problem`
-
-| Column        | Type                             | Constraint                                  |
-| ------------- | -------------------------------- | ------------------------------------------- |
-| `problem_id`  | UUID                             | PK                                          |
-| `title`       | VARCHAR                          | NOT NULL                                    |
-| `description` | TEXT                             | MARKDOWN                                    |
-| `difficulty`  | VARCHAR (`easy`/`medium`/`hard`) |                                             |
-| `test_case`   | JSONB                            | Object with `inputs`, `fn_name`, and `outputs` |
-| `start_code`  | TEXT                             |                                             |
-
-#### `submission`
-
-| Column          | Type    | Constraint                                                                                    |
-| --------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `submission_id` | UUID    | PK                                                                                            |
-| `user_id`       | UUID    | FK → `user.id`                                                                                |
-| `problem_id`    | UUID    | FK → `problem.id`                                                                             |
-| `source_code`   | TEXT    |                                                                                               |
-| `language`      | VARCHAR | e.g. `python`, `cpp`, `java`                                                                  |
-| `status`        | VARCHAR | `pending` / `running` / `accepted` / `wrong_answer` / `runtime_error` / `time_limit_exceeded` |
-| `hints_used`    | INTEGER | Default 0                                                                                     |
-
-#### `result`
-
-| Column          | Type    | Constraint                 |
-| --------------- | ------- | -------------------------- |
-| `result_id`     | UUID    | PK                         |
-| `submission_id` | UUID    | FK → `submission.id`       |
-| `score`         | INTEGER | 0–100                      |
-| `ai_feedback`   | JSONB   | Structured Gemini response |
-| `exec_time`     | FLOAT   | Seconds                    |
-
-### Relationships
-
-```
-user ──< submission >── problem
-              │
-              └──< result
+```text
+Authorization: Bearer <access-token>
 ```
 
----
+FastAPI validates the access token through Supabase, loads `public.users`, and checks role dependencies. Supported application roles are `student`, `admin`, and `user`; admin routes require `admin`.
 
-## 5. Component Breakdown
+Refresh receives the refresh token in a JSON body and returns a new session. Logout requires an access-token header and refresh-token body, establishes a Supabase session, and signs out locally.
 
-### Frontend — Next.js (TypeScript + Tailwind + shadcn/ui)
+The frontend's `fetchAction` and `clientFetch` paths add bearer authorization and attempt a refresh on failed authenticated requests.
 
-- **Deployment:** Vercel CDN (edge-cached, global distribution)
-- **Responsibilities:** Problem listing, code editor (Monaco or CodeMirror), submission status polling, displaying AI feedback and hints, admin dashboard for problem management
-- **Auth:** Reads session state via HTTP-Only cookie (no localStorage token storage)
+## Problem Management
 
-### Backend — FastAPI (Python)
+Public problem data can be read directly from Supabase because the homepage selects only id, title, and difficulty.
 
-- **Deployment:** Dedicated VPS (e.g., DigitalOcean, Hetzner)
-- **Responsibilities:** REST API, session validation, input sanitisation, task dispatching to Celery, proxying hint/feedback requests
-- **Key endpoints:**
-  - Auth routes are mounted under `/api/v1/auth`
-  - `POST /submissions` — validates and queues submission
-  - `GET /submissions/{id}` — polls result
-  - `POST /hints` — triggers Hint Generator (6.0)
-  - `GET /problems` — lists problems
-  - `POST /problems` — admin creates problem (RBAC-guarded)
+Authenticated problem routes support pagination and difficulty filtering. Problem detail includes description, test cases, and starter code. Only admins can create, update, or delete problems.
 
-### Task Queue — Celery + Redis
+A problem test case has:
 
-- Redis acts as both the **broker** (task delivery) and the **result backend** (task state).
-- Celery workers are horizontally scalable; multiple worker instances can run in parallel.
+```json
+{
+  "inputs": [["arg1", "arg2"]],
+  "fn_name": "methodName",
+  "outputs": ["expected"]
+}
+```
 
-### Execution Sandbox — Docker
+## Submission Lifecycle
 
-- Each submission runs in a **freshly spawned, ephemeral container** with:
-  - No network access
-  - Memory and CPU limits enforced
-  - Time limit enforced (kill signal after deadline)
-  - Read-only filesystem (code written to a tmpfs volume)
-- Languages are pre-baked into sandbox images (Python, C++, Java, etc.)
+```text
+queued/pending
+    |
+    | worker claims
+    v
+running
+    |
+    +--> accepted
+    +--> wrong_answer
+    +--> runtime_error
+    +--> time_limit_exceeded
+    +--> system_error
+```
 
-### AI Layer — Gemini API
+1. Authenticated client sends `problem_id`, `code`, and `language`.
+2. The API rejects non-Python submissions and empty source code.
+3. The API creates a pending submission and one outbox row in one transaction.
+4. Celery Beat dispatches the outbox every five seconds.
+5. The worker claims the submission atomically by changing pending to running.
+6. The worker runs test cases inside a Docker container.
+7. The worker stores a terminal result and status.
+8. Redis status payload and WebSocket expose progress and completion.
 
-- Used by **5.0 Intelligent Analysis** for post-execution code review.
-- Used by **6.0 Hint Generator** for contextual, non-spoiler hints.
-- Prompt includes: problem description, student source code, execution output/errors, and a structured output schema (JSON) for downstream parsing.
+The submission WebSocket requires a signed, one-hour token containing the submission and user IDs. The worker and API validate that the token belongs to the requested submission and user.
 
-### Database — Supabase (PostgreSQL)
+## Judge Execution
 
-- Supabase provides managed PostgreSQL with built-in **Row Level Security (RLS)** and Auth.
-- Initial schema bootstrap was applied using the first Alembic migration script in the backend.
-- Initial RLS posture is handled by a follow-up Alembic migration that enables RLS and adds public read access for `problem`.
-- `pgvector` extension reserved for future semantic similarity search (e.g., finding similar past submissions or problems).
+The judge task currently supports only Python.
 
----
+Before execution, the worker:
 
-## 6. Security Design
+- Pulls or retrieves `JUDGE_IMAGE`, defaulting to `python:3.14-slim`
+- Creates a network-disabled container
+- Applies a memory limit, Nano CPU limit, PID limit, read-only root filesystem, and tmpfs `/tmp`
+- Writes `solution.py` and `runner.py`
 
-| Concern                         | Mitigation                                                             |
-| ------------------------------- | ---------------------------------------------------------------------- |
-| Auth token theft (XSS)          | HTTP-Only session cookies; no token in `localStorage`                  |
-| Code injection via submission   | Docker sandbox with no network, strict resource limits, read-only FS   |
-| SQL injection                   | ORM / parameterised queries via SQLAlchemy                             |
-| Unauthorised problem management | RBAC (`role` ENUM); FastAPI dependency checks role before admin routes |
-| Rate abuse / DoS                | API rate limiting middleware (e.g., `slowapi`) on submission endpoint  |
-| Secrets exposure                | Environment variables; never committed to source control               |
+The runner instantiates `Solution` and calls the configured function name with each argument list. It reports JSON test details and compares actual values with expected values.
 
----
+Container and infrastructure failures may be retried by Celery. The infrastructure failure policy marks a submission `system_error` after retries are exhausted.
 
-## 7. Suggested Improvements & Missing Pieces
+The root Docker socket is mounted into the worker in both Compose configurations. This gives the worker host-container privileges and therefore requires a trusted host.
 
-The following are gaps or enhancements worth considering as the system matures:
+## Durable Dispatch and Recovery
 
-| #   | Area                              | Suggestion                                                                                                                                             |
-| --- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | **Leaderboard**                   | Add a `leaderboard` view or materialised table ranking students by score/problem count; useful for competitive contexts                                |
-| 2   | **WebSocket / SSE**               | Replace submission polling with WebSocket or Server-Sent Events for real-time result push                                                              |
-| 3   | **Observability**                 | Integrate structured logging (e.g., Loguru) and a monitoring stack (Sentry for errors, Prometheus + Grafana for metrics)                               |
-| 4   | **CI/CD Pipeline**                | Add GitHub Actions workflows for linting, testing, building Docker images, and deploying to VPS                                                        |
-| 5   | **Plagiarism Detection**          | Use `pgvector` embeddings to detect suspiciously similar submissions across students                                                                   |
-| 6   | **Multi-language Sandbox Images** | Document how sandbox images are built and versioned; consider a sandbox image registry                                                                 |
-| 7   | **Hint Budget**                   | `hints_used` is tracked but a hard limit policy (e.g., max 3 hints per submission) should be enforced at the API layer                                 |
-| 8   | **Admin Analytics Dashboard**     | Student performance reports (DFD Level 0) need a dedicated analytics endpoint aggregating submission stats per student/problem                         |
-| 9   | **Result Caching**                | Cache identical `(source_code_hash, problem_id)` pairs in Redis to avoid re-running duplicate submissions                                              |
-| 10  | **Problem Versioning**            | `test_case` is a JSONB blob; if test cases change after submissions exist, historical results become inconsistent — consider a `problem_version` field |
-| 11  | **Auth Client Lifecycle**         | Evaluate alternatives to per-request Supabase client creation for auth operations while preventing user context leakage between requests               |
-| 12  | **Stateless Logout Design**       | Replace temporary in-memory session setup with a cleaner stateless revocation path if Supabase SDK/API options improve                                 |
+Submission dispatch is separate from API request handling:
 
-### Current Implementation Gaps
+- `submission_outbox` records the problem test cases.
+- Beat dispatches due rows in batches.
+- Outbox attempts use exponential backoff up to 300 seconds.
+- Stale pending/running submissions are reset or recovered by Beat.
+- Repeated exhausted recovery marks submissions `system_error`.
 
-These items are still intentionally incomplete in the repository and should remain documented as future work rather than implied as finished:
+Redis status keys expire after an hour by default and are not a replacement for persisted submission/result state.
 
-- Full production auth hardening and the broader auth rollout.
-- Frontend orchestration is still separate; the current Compose stack only covers the backend API, Redis, and the Celery worker.
-- Queue task definitions and job pipeline beyond the scaffolded Celery app.
-- A dedicated backend health endpoint beyond lifespan startup validation.
-- Key rotation and environment hygiene procedures for Supabase secrets.
-- Any BFF-style Next.js proxy layer for cookie reliability.
+## Deployment
+
+### Development Compose
+
+`compose.development.yaml` starts:
+
+- Redis with in-memory persistence
+- FastAPI with source mounted and reload enabled
+- Celery worker with Docker socket access
+- Celery Beat
+
+Redis, API, and ports are bound to localhost or exposed only on the local Compose network.
+
+### Production Compose
+
+`compose.production.yaml` starts the same services with:
+
+- Persistent Redis `appendonly` storage
+- Restart policies
+- Production environment
+- API bound to `127.0.0.1:8000`
+- Docker socket access for the worker
+- Container health check against `/openapi.json`
+
+The API should sit behind a TLS reverse proxy. Redis and the database credentials should be restricted to the backend network and host.
+
+## Security Model
+
+- Supabase access tokens are verified before protected operations
+- Application routes enforce authenticated identity and admin role
+- User submission reads and details are scoped unless the role is admin
+- Submission socket tokens are HMAC signed and tied to one submission and user
+- Refresh tokens are HTTP-only browser cookies
+- Judge containers have network disabled and resource limits
+- Submission source is stored in PostgreSQL and should be retained according to project policy
+- Database, Supabase, and Docker credentials must remain outside source control
+
+## Current Limits
+
+- Only Python execution is implemented
+- No Gemini or other AI integration is present
+- No hint endpoint or hint budget is implemented
+- No leaderboard or analytics endpoint is implemented
+- The public problem homepage uses direct Supabase reads rather than the public FastAPI problem route
+- The frontend is not included in the Docker Compose stacks

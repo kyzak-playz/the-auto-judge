@@ -21,6 +21,9 @@ type PageProps = {
   params: Promise<{ problemid: string }>;
 };
 
+const JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE =
+  "We couldn't evaluate your submission due to a system issue. Please try again.";
+
 function isSubmissionResult(value: unknown): value is SubmissionResult {
   if (!value || typeof value !== "object") {
     return false;
@@ -29,7 +32,14 @@ function isSubmissionResult(value: unknown): value is SubmissionResult {
   const result = value as Record<string, unknown>;
   return (
     typeof result.submission_id === "string" &&
-    result.status === "accepted" &&
+    (result.status === "accepted" ||
+      result.status === "wrong_answer" ||
+      result.status === "runtime_error" ||
+      result.status === "time_limit_exceeded" ||
+      result.status === "system_error") &&
+    (result.message === undefined ||
+      result.message === null ||
+      typeof result.message === "string") &&
     typeof result.passed_tests === "number" &&
     typeof result.total_tests === "number" &&
     typeof result.execution_time_ms === "number" &&
@@ -64,6 +74,11 @@ function isSubmissionSocketUpdate(
       typeof update.progress === "number" && typeof update.message === "string"
     );
   }
+  if (update.status === "failed") {
+    return (
+      typeof update.progress === "number" && typeof update.message === "string"
+    );
+  }
 
   return (
     update.status === "completed" &&
@@ -83,18 +98,15 @@ type SubmissionStatus = "idle" | "starting" | "running" | "error";
 
 const Page = ({ params }: PageProps) => {
   const router = useRouter();
-  const [code, setCode] = useState<string>(
-    "# Write your solution here\nprint('Hello, World!')"
-  );
+  const [codeState, setCodeState] = useState({
+    problemId: "",
+    value: "",
+  });
   const [submissionStatus, setSubmissionStatus] =
     useState<SubmissionStatus>("idle");
   const [submissionProgress, setSubmissionProgress] = useState(0);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
-
-  const onCodeChange = useCallback((val: string) => {
-    setCode(val);
-  }, []);
 
   const { problemid } = use(params);
   const { data, loading, error, runFetch } = useClientFetch<ProblemDetail>();
@@ -103,6 +115,20 @@ const Page = ({ params }: PageProps) => {
     void runFetch(`/api/v1/problems/${encodeURIComponent(problemid)}`, init);
   }, [problemid, runFetch]);
 
+  const code =
+    codeState.problemId === problemid
+      ? codeState.value
+      : data?.id === problemid
+        ? data.start_code
+        : "";
+
+  const onCodeChange = useCallback(
+    (val: string) => {
+      setCodeState({ problemId: problemid, value: val });
+    },
+    [problemid]
+  );
+
   useEffect(
     () => () => {
       socketRef.current?.close();
@@ -110,7 +136,7 @@ const Page = ({ params }: PageProps) => {
     []
   );
 
-  if (loading) {
+  if (loading || (data !== null && data.id !== problemid)) {
     return (
       <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-6 text-slate-400">
         Loading problem...
@@ -162,7 +188,10 @@ const Page = ({ params }: PageProps) => {
       }
 
       const submissionId = response.data.submission_id;
-      const socketUrl = await getSubmissionSocketUrl(submissionId);
+      const socketUrl = await getSubmissionSocketUrl(
+        submissionId,
+        response.data.socket_token
+      );
       const result = await new Promise<SubmissionResult>((resolve, reject) => {
         const socket = new WebSocket(socketUrl);
         socketRef.current = socket;
@@ -171,7 +200,7 @@ const Page = ({ params }: PageProps) => {
         const timeout = window.setTimeout(() => {
           socket.close();
           reject(new Error("Submission timed out while waiting for results."));
-        }, 15_000);
+        }, 300_000);
 
         socket.onopen = () => {
           setSubmissionStatus("running");
@@ -196,6 +225,12 @@ const Page = ({ params }: PageProps) => {
 
           if (update.status === "running") {
             setSubmissionProgress(update.progress);
+            return;
+          }
+          if (update.status === "failed") {
+            window.clearTimeout(timeout);
+            socket.close();
+            reject(new Error(JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE));
             return;
           }
 

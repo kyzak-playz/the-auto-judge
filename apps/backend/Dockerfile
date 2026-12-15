@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Builder (has uv + build caches)
 # ==========================================
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.13.6-python3.14-trixie-slim AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ==========================================
 # Stage 2: Runtime (lean Python image only)
 # ==========================================
-FROM python:3.14-slim-bookworm AS runtime
+FROM python:3.14-slim-trixie AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -46,3 +46,8 @@ EXPOSE 8000
 # Consider dropping `uv run` and `--reload` in production for performance and security reasons.
 # Use `uv run` with `--reload` only in development environments.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM runtime AS worker
+USER root
+
+FROM runtime AS default

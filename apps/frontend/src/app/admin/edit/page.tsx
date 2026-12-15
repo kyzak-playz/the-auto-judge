@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Copy, Eye, Plus, Save, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -8,6 +8,8 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ProblemDifficulty } from "@/types/problem-types";
+import clientFetch from "@/lib/client-fetch";
+import type { ProblemDetail } from "@/types/problem-types";
 
 type TestCase = {
   id: number;
@@ -20,42 +22,13 @@ type EditableProblem = {
   id: string;
   title: string;
   description: string;
+  startCode: string;
   difficulty: ProblemDifficulty;
+  fnName: string;
   timeLimit: number;
   memoryLimit: number;
   language: string;
   testCases: TestCase[];
-};
-
-const mockProblem: EditableProblem = {
-  id: "8b3e2c1a-7f42-4d6a-b901-5d2a4c8e7f10",
-  title: "Two Sum",
-  description:
-    "Given an array of integers \`nums\` and an integer \`target\`, return indices of the two numbers such that they add up to \`target\`.\n\nYou may assume that each input has exactly one solution, and you may not use the same element twice.\n\n## Example\n\n```text\nInput: nums = [2, 7, 11, 15], target = 9\nOutput: [0, 1]\n```\n\n## Constraints\n\n- \u0060\u0032 <= nums.length <= 10^4\u0060\n- \u0060\u002d10^9 <= nums[i] <= 10^9\u0060\n- \u0060\u002d10^9 <= target <= 10^9\u0060",
-  difficulty: ProblemDifficulty.MEDIUM,
-  timeLimit: 2,
-  memoryLimit: 256,
-  language: "Python",
-  testCases: [
-    {
-      id: 1,
-      input: "[2, 7, 11, 15]\n9",
-      output: "[0, 1]",
-      hidden: false,
-    },
-    {
-      id: 2,
-      input: "[3, 2, 4]\n6",
-      output: "[1, 2]",
-      hidden: false,
-    },
-    {
-      id: 3,
-      input: "[3, 3]\n6",
-      output: "[0, 1]",
-      hidden: true,
-    },
-  ],
 };
 
 const difficultyStyles: Record<ProblemDifficulty, string> = {
@@ -72,12 +45,57 @@ function EditProblemContent({
   requestedUuid: string | null;
 }) {
   const [problem, setProblem] = useState<EditableProblem>({
-    ...mockProblem,
-    id: requestedUuid || mockProblem.id,
+    id: requestedUuid || "",
+    title: "",
+    description: "",
+    startCode: "",
+    difficulty: ProblemDifficulty.EASY,
+    fnName: "solution",
+    timeLimit: 2,
+    memoryLimit: 256,
+    language: "Python",
+    testCases: [],
   });
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [activePreview, setActivePreview] = useState(false);
+
+  useEffect(() => {
+    if (!requestedUuid) {
+      return;
+    }
+
+    void clientFetch<ProblemDetail>(
+      `/api/v1/problems/${encodeURIComponent(requestedUuid)}`,
+      { method: "GET", headers: { "Content-Type": "application/json" } }
+    ).then((response) => {
+      if (!response.success) {
+        console.error(
+          `Failed to fetch problem details for UUID ${requestedUuid}:`,
+          response.error
+        );
+        return;
+      }
+      const detail = response.data;
+      setProblem({
+        id: detail.id,
+        title: detail.title,
+        description: detail.description,
+        startCode: detail.start_code,
+        difficulty: detail.difficulty,
+        fnName: detail.test_case.fn_name,
+        timeLimit: 2,
+        memoryLimit: 256,
+        language: "Python",
+        testCases: detail.test_case.inputs.map((input, index) => ({
+          id: index + 1,
+          input: JSON.stringify(input),
+          output: JSON.stringify(detail.test_case.outputs[index] ?? null),
+          hidden: false,
+        })),
+      });
+    });
+  }, [requestedUuid]);
 
   const visibleTestCases = useMemo(
     () => problem.testCases.filter((testCase) => !testCase.hidden).length,
@@ -136,9 +154,47 @@ function EditProblemContent({
     window.setTimeout(() => setCopied(false), 1600);
   };
 
-  const saveProblem = () => {
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2200);
+  const saveProblem = async () => {
+    if (!problem.id) {
+      return;
+    }
+
+    const response = await clientFetch<ProblemDetail>(
+      `/api/v1/problems/${encodeURIComponent(problem.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: problem.title,
+          description: problem.description,
+          start_code: problem.startCode,
+          difficulty: problem.difficulty,
+          test_case: {
+            fn_name: problem.fnName.trim(),
+            inputs: problem.testCases.map((testCase) => {
+              try {
+                const parsed = JSON.parse(testCase.input);
+                return Array.isArray(parsed) ? parsed : [parsed];
+              } catch {
+                return [testCase.input];
+              }
+            }),
+            outputs: problem.testCases.map((testCase) => {
+              try {
+                return JSON.parse(testCase.output);
+              } catch {
+                return testCase.output;
+              }
+            }),
+          },
+        }),
+      }
+    );
+
+    if (response.success) {
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2200);
+    }
   };
 
   return (
@@ -248,6 +304,36 @@ function EditProblemContent({
                     />
                   )}
                 </div>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-300">
+                    Solution method name
+                  </span>
+                  <input
+                    required
+                    value={problem.fnName}
+                    onChange={(event) =>
+                      updateProblem("fnName", event.target.value)
+                    }
+                    placeholder="maxScore"
+                    className="h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15"
+                  />
+                  <span className="mt-1 block text-xs text-slate-500">
+                    The judge calls Solution().&lt;method name&gt;(...) for each
+                    test case.
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-300">
+                    Starter code
+                  </span>
+                  <textarea
+                    value={problem.startCode}
+                    onChange={(event) =>
+                      updateProblem("startCode", event.target.value)
+                    }
+                    className="min-h-40 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 p-4 font-mono text-sm leading-6 text-slate-200 outline-none transition focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15"
+                  />
+                </label>
               </div>
             </section>
 

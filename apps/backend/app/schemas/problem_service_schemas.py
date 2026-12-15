@@ -26,16 +26,18 @@ class ProblemBaseSchema(BaseModel):
     description: str = Field(..., description="The description of the problem")
     difficulty: ProblemDifficulty = Field(..., description="The difficulty level")
     test_case: ProblemTestCases = Field(..., description="The test cases")
+    start_code: str = Field(default="", description="Starter code shown in the editor")
 
 
 class ProblemUpdateSchema(BaseModel):
     # pylance flags this as an error because the fields are not optional,
     # but they are actually optional in this context.
     # This is a workaround to avoid the error.
-    title: str = Field(default=None) # pyright: ignore[reportAssignmentType]
-    description: str = Field(default=None) # pyright: ignore[reportAssignmentType]
-    difficulty: ProblemDifficulty = Field(default=None) # pyright: ignore[reportAssignmentType]
-    test_case: ProblemTestCases = Field(default=None) # pyright: ignore[reportAssignmentType]
+    title: str = Field(default=None)  # pyright: ignore[reportAssignmentType]
+    description: str = Field(default=None)  # pyright: ignore[reportAssignmentType]
+    difficulty: ProblemDifficulty = Field(default=None)  # pyright: ignore[reportAssignmentType]
+    test_case: ProblemTestCases = Field(default=None)  # pyright: ignore[reportAssignmentType]
+    start_code: str = Field(default="", description="Starter code shown in the editor")
 
 
 class ProblemListSchema(BaseModel):
@@ -58,5 +60,6 @@ class ProblemDetailSchema(BaseModel):
     description: str
     difficulty: ProblemDifficulty
     test_case: ProblemTestCases
+    start_code: str = ""
     created_at: datetime
     updated_at: datetime

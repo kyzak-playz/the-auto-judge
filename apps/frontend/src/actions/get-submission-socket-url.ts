@@ -1,14 +1,12 @@
 "use server";
 
 export async function getSubmissionSocketUrl(
-  submissionId: string
+  submissionId: string,
+  socketToken?: string | null
 ): Promise<string> {
-  const backendUrl =
-    process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL;
+  const backendUrl = process.env.BACKEND_URL;
   if (!backendUrl) {
-    throw new Error(
-      "NEXT_PUBLIC_BACKEND_URL or NEXT_PUBLIC_BACKEND_URL must be configured for submission sockets."
-    );
+    throw new Error("BACKEND_URL must be configured for submission sockets.");
   }
 
   const socketUrl = new URL(
@@ -16,6 +14,9 @@ export async function getSubmissionSocketUrl(
     backendUrl
   );
   socketUrl.protocol = socketUrl.protocol === "https:" ? "wss:" : "ws:";
+  if (socketToken) {
+    socketUrl.searchParams.set("token", socketToken);
+  }
 
   return socketUrl.toString();
 }

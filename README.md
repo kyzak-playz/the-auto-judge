@@ -61,7 +61,8 @@ the-auto-judge/
 ├── apps/
 │   ├── frontend/       # Next.js UI — deployed via Vercel
 │   └── backend/        # FastAPI gateway & API endpoints — deployed via VPS
-├── docker-compose.yml  # Local backend stack: backend, Redis, worker
+├── compose.development.yaml  # Local backend stack with source mounts and reload
+├── compose.production.yaml   # Production backend stack
 ├── docker/             # Dockerfiles for isolated execution sandboxes
 ├── docs/               # Architecture docs, DFD & ERD diagrams
 │   ├── architecture.md
@@ -95,9 +96,10 @@ Install these before working locally:
    cd the-auto-judge
    ```
 2. Prepare environment variables for both services:
-   - frontend variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_SB_PUBLISHABLE_KEY` and `NEXT_PUBLIC_BACKEND_URL`.
+   - frontend variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_SB_PUBLISHABLE_KEY` and `BACKEND_URL`.
    - backend variables: `DATABASE_URI`, `SUPABASE_URL`, `SUPABASE_SECRET`, `SUPABASE_PUBLISHABLE_KEY`, and app/runtime settings
-   - local backend file: `apps/backend/.env.local` is the primary file loaded by the container and backend settings
+   - development backend file: `apps/backend/.env.local`
+   - production backend file: `apps/backend/.env` (keep secrets out of version control)
 3. Make sure Docker is running before starting the backend stack with Docker Compose.
 4. Use app-level package managers:
    - frontend (`apps/frontend`) uses `pnpm`
@@ -110,11 +112,21 @@ Use this order when running the system locally:
 
 1. Start the backend services with Docker Compose from the repo root:
    ```bash
-   docker compose up --build
+   docker compose -f compose.development.yaml up --build
    ```
 2. Start the Next.js frontend locally
 
-The Compose stack starts Redis, the FastAPI backend, and the Celery worker. It keeps backend code mounted for live reload and reads backend configuration from `apps/backend/.env.local`.
+The Compose stack starts Redis, the FastAPI backend, the Celery worker, and Celery beat for outbox dispatch and stale-submission recovery. It keeps backend code mounted for live reload and reads backend configuration from `apps/backend/.env.local`.
+
+### Production Deployment
+
+Create `apps/backend/.env` with the production backend settings, then start the production stack from the repository root:
+
+```bash
+docker compose -f compose.production.yaml up -d --build
+```
+
+The production stack does not mount source code, requires the production env file, persists Redis data, and binds the API to localhost for a host-level reverse proxy. The judge worker still needs access to the Docker socket to launch isolated execution containers; run it on a dedicated, trusted host.
 
 ---
 

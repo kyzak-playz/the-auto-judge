@@ -10,9 +10,6 @@
     "ghcr.io/Stardevs/dev-container-features/redis-cli:1": {
       "version": "8.8.0",
       "installServer": "true"
-    },
-    "ghcr.io/devcontainer-community/devcontainer-features/astral.sh-uv:1": {
-      "version": "0.13.6"
     }
   },
 

@@ -2,7 +2,6 @@
 
 This is the FastAPI backend for The Auto Judge.
 
-
 ## Backend Folder Layout
 
 ```text
@@ -51,7 +50,7 @@ uv run uvicorn app.main:app --reload
 From the repository root:
 
 ```bash
-docker compose up --build
+docker compose -f compose.development.yaml up --build
 ```
 
 The backend, worker, and Celery beat services read `apps/backend/.env.local` through Compose and mount backend source for live reload. Redis is available as `redis://redis:6379/0` inside the Compose network. Celery beat periodically dispatches durable submission outbox records and recovers stale judge tasks. The worker runs as root inside its container to access the mounted Docker socket; the API and beat retain the non-root runtime user. Access to a rootful Docker socket grants host-root-equivalent control, so keep the worker isolated and trusted.
@@ -64,10 +63,18 @@ Required backend variables:
 DATABASE_URI=postgresql://user:password@host:5432/dbname
 SUPABASE_URL=https://<project-ref>.supabase.co
 SUPABASE_SECRET=<supabase-secret>
-SUPABASE_ANON_KEY=<supabase-anon-key>
+SUPABASE_PUBLISHABLE_KEY=<supabase-anon-key>
 ```
 
 For local Compose development, keep these values in `apps/backend/.env.local`.
+
+For production, create `apps/backend/.env` with production values and start the stack from the repository root:
+
+```bash
+docker compose -f compose.production.yaml up -d --build
+```
+
+The production Compose file binds the API to localhost for a host-level reverse proxy. The judge worker requires Docker socket access, so run it on a dedicated, trusted host.
 
 ## Models and Migrations
 

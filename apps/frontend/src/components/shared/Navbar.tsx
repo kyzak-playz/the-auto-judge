@@ -57,7 +57,7 @@ export function Navbar() {
               variant: "default",
               size: "sm",
               className:
-                "bg-indigo-500 px-4 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-400",
+                "bg-indigo-500! px-4 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-400!",
             })}
           >
             Get Started

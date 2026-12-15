@@ -21,6 +21,9 @@ type PageProps = {
   params: Promise<{ problemid: string }>;
 };
 
+const JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE =
+  "We couldn't evaluate your submission due to a system issue. Please try again.";
+
 function isSubmissionResult(value: unknown): value is SubmissionResult {
   if (!value || typeof value !== "object") {
     return false;
@@ -72,7 +75,9 @@ function isSubmissionSocketUpdate(
     );
   }
   if (update.status === "failed") {
-    return typeof update.message === "string";
+    return (
+      typeof update.progress === "number" && typeof update.message === "string"
+    );
   }
 
   return (
@@ -219,7 +224,7 @@ const Page = ({ params }: PageProps) => {
           if (update.status === "failed") {
             window.clearTimeout(timeout);
             socket.close();
-            reject(new Error(update.message));
+            reject(new Error(JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE));
             return;
           }
 

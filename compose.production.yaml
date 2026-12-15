@@ -1,46 +1,45 @@
 services:
   redis:
     image: redis:7.4-alpine
-    ports:
-      - "6379:6379"
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
   backend:
     build:
       context: ./apps/backend
       dockerfile: Dockerfile
     working_dir: /app
-    command:
-      [
-        "uv",
-        "run",
-        "uvicorn",
-        "app.main:app",
-        "--host",
-        "0.0.0.0",
-        "--port",
-        "8000",
-        "--reload",
-      ]
     env_file:
-      - ./apps/backend/.env.local
+      - path: ./apps/backend/.env
+        required: true
     environment:
+      APP_ENV: production
       REDIS_URL: redis://redis:6379/0
-    volumes:
-      - ./apps/backend/app:/app/app
-      - ./apps/backend/alembic:/app/alembic
-      - ./apps/backend/alembic.ini:/app/alembic.ini:ro
-      - ./apps/backend/.env.local:/app/.env.local:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       redis:
         condition: service_healthy
+    restart: unless-stopped
 
   worker:
     build:
@@ -50,8 +49,6 @@ services:
     working_dir: /app
     command:
       [
-        "uv",
-        "run",
         "celery",
         "-A",
         "app.workers.celery_app:celery_app",
@@ -59,19 +56,18 @@ services:
         "--loglevel=info",
       ]
     env_file:
-      - ./apps/backend/.env.local
+      - path: ./apps/backend/.env
+        required: true
     environment:
+      APP_ENV: production
       REDIS_URL: redis://redis:6379/0
       C_FORCE_ROOT: "true"
     volumes:
-      - ./apps/backend/app:/app/app
-      - ./apps/backend/alembic:/app/alembic
-      - ./apps/backend/alembic.ini:/app/alembic.ini:ro
-      - ./apps/backend/.env.local:/app/.env.local:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       redis:
         condition: service_healthy
+    restart: unless-stopped
 
   beat:
     build:
@@ -80,8 +76,6 @@ services:
     working_dir: /app
     command:
       [
-        "uv",
-        "run",
         "celery",
         "-A",
         "app.workers.celery_app:celery_app",
@@ -91,14 +85,15 @@ services:
         "/tmp/celerybeat-schedule",
       ]
     env_file:
-      - ./apps/backend/.env.local
+      - path: ./apps/backend/.env
+        required: true
     environment:
+      APP_ENV: production
       REDIS_URL: redis://redis:6379/0
-    volumes:
-      - ./apps/backend/app:/app/app
-      - ./apps/backend/alembic:/app/alembic
-      - ./apps/backend/alembic.ini:/app/alembic.ini:ro
-      - ./apps/backend/.env.local:/app/.env.local:ro
     depends_on:
       redis:
         condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis-data:

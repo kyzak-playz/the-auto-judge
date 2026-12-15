@@ -1,10 +1,9 @@
 import json
 import logging
 import os
-import tarfile
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from io import BytesIO
 from uuid import UUID
 
 import docker
@@ -20,6 +19,11 @@ from app.repository.submission_repository import SubmissionRepository
 from app.services.submission_outbox_service import SubmissionOutboxService
 
 logger = logging.getLogger(__name__)
+
+MAX_JUDGE_RETRIES = 3
+JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE = (
+    "We couldn't evaluate your submission due to a system issue. Please try again."
+)
 
 celery_app = Celery(
     "the_auto_judge",
@@ -49,16 +53,66 @@ celery_app.conf.update(
     },
 )
 
-def _put_archive(container, files: dict[str, str]) -> None:
-    archive_buffer = BytesIO()
-    with tarfile.open(fileobj=archive_buffer, mode="w") as archive:
-        for name, content in files.items():
-            payload = content.encode("utf-8")
-            info = tarfile.TarInfo(name=name)
-            info.size = len(payload)
-            info.mode = 0o444
-            archive.addfile(info, BytesIO(payload))
-    container.put_archive("/tmp", archive_buffer.getvalue())
+def _write_files_to_container(client, container, files: dict[str, str]) -> None:
+    bootstrap_source = """
+import json
+import pathlib
+import sys
+
+header = sys.stdin.buffer.read(8)
+if len(header) != 8:
+    raise ValueError("Missing submission file payload length")
+payload_length = int.from_bytes(header, "big")
+payload = sys.stdin.buffer.read(payload_length)
+if len(payload) != payload_length:
+    raise ValueError("Incomplete submission file payload")
+files = json.loads(payload)
+for name in ("solution.py", "runner.py"):
+    path = pathlib.Path("/tmp") / name
+    path.write_text(files[name], encoding="utf-8")
+    path.chmod(0o444)
+"""
+    exec_id = client.api.exec_create(
+        container.id,
+        cmd=["python", "-c", bootstrap_source],
+        stdin=True,
+        stdout=False,
+        stderr=False,
+        workdir="/tmp",
+    )["Id"]
+    stream = client.api.exec_start(exec_id, socket=True)
+    try:
+        raw_socket = getattr(stream, "_sock", None)
+        if raw_socket is None:
+            raise DockerException("Docker exec stream does not expose its underlying socket")
+        payload = json.dumps(files).encode("utf-8")
+        raw_socket.sendall(len(payload).to_bytes(8, "big") + payload)
+        raw_socket.shutdown(socket.SHUT_WR)
+        while stream.read(4096):
+            pass
+    except OSError as exc:
+        raise DockerException("Failed to stream submission files into judge container") from exc
+    finally:
+        response = getattr(stream, "_response", None)
+        if response is not None:
+            response.close()
+        else:
+            stream.close()
+
+    inspection_deadline = time.monotonic() + 10
+    while True:
+        execution = client.api.exec_inspect(exec_id)
+        if not execution.get("Running", False):
+            exit_code = execution.get("ExitCode")
+            break
+        if time.monotonic() >= inspection_deadline:
+            raise DockerException("Timed out waiting for submission files to be written")
+        time.sleep(0.05)
+
+    if exit_code != 0:
+        raise DockerException(
+            f"Failed to write submission files into judge container (exit code {exit_code})"
+        )
 
 
 def _set_status(submission_id: str, status: dict) -> None:
@@ -86,7 +140,7 @@ results = []
 
 for index, args in enumerate(inputs):
     try:
-        actual = globals()[fn_name](*args)
+        actual = getattr(Solution(), fn_name)(*args)
         expected = outputs[index] if index < len(outputs) else None
         results.append({{
             "index": index,
@@ -189,7 +243,8 @@ def _execute_submission(
                 "PYTHONUNBUFFERED": "1",
             },
         )
-        _put_archive(
+        _write_files_to_container(
+            client,
             container,
             {
                 "solution.py": source_code,
@@ -334,7 +389,7 @@ def _execute_submission(
     bind=True,
     autoretry_for=(SQLAlchemyError, DockerException),
     retry_backoff=True,
-    retry_kwargs={"max_retries": 3},
+    retry_kwargs={"max_retries": MAX_JUDGE_RETRIES},
 )
 def judge_submission(
     self,
@@ -376,9 +431,39 @@ def judge_submission(
                 status_payload = _read_persisted_status(repository, submission_uuid)
                 if status_payload is None:
                     return {"status": "duplicate", "submission_id": submission_id}
-    except Exception:
-        with Session(engine) as session:
-            SubmissionRepository(None, session).reset_to_pending(submission_uuid)
+    except Exception as exc:
+        retries_exhausted = (
+            isinstance(exc, (SQLAlchemyError, DockerException))
+            and self.request.retries >= MAX_JUDGE_RETRIES
+        )
+        if retries_exhausted:
+            failed_update = {
+                "status": "failed",
+                "progress": 100,
+                "message": JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE,
+            }
+            try:
+                with Session(engine) as session:
+                    repository = SubmissionRepository(None, session)
+                    persisted = repository.persist_terminal_result(
+                        submission_uuid,
+                        SubmissionStatus.SYSTEM_ERROR,
+                        passed_tests=0,
+                        total_tests=len(test_case.get("inputs", [])),
+                        tests=[],
+                        execution_time_ms=0,
+                        message=JUDGE_INFRASTRUCTURE_FAILURE_MESSAGE,
+                    )
+                    if not persisted:
+                        failed_update = _read_persisted_status(
+                            repository,
+                            submission_uuid,
+                        ) or failed_update
+            finally:
+                _set_status(submission_id, failed_update)
+        else:
+            with Session(engine) as session:
+                SubmissionRepository(None, session).reset_to_pending(submission_uuid)
         raise
 
     _set_status(submission_id, status_payload)

@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "chill"
+  auto_review:
+    enabled: false
+    drafts: false
+    auto_incremental_review: false
+  path_filters:
+    - "!**/alembic/versions/**"
+  path_instructions:
+    - path: "apps/frontend/**"
+      instructions: "Flag synchronous setState calls inside useEffect and unnecessary re-renders."
+    - path: "**/*.py"
+      instructions: "Check for missing type annotations, unhandled exceptions, and Ruff lint compliance."
+  tools:
+    ruff:
+      enabled: true
+    eslint:
+      enabled: true
